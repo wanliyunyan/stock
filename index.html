@@ -3421,7 +3421,7 @@
       function renderPortfolioComparison(average, benchmark, column) {
         const difference = Number.isFinite(benchmark) ? Number((average - benchmark).toFixed(2)) : NaN;
         const tone = toneClassFor(difference, column);
-        const label = formatIntervalComparison(difference);
+        const label = `组合 ${formatIntervalComparison(difference)}`;
         const detail = `组合相对上证 ${formatSignedIntervalChange(difference, " 个百分点")}`;
         return `<span class="th-date th-portfolio-comparison${tone ? ` ${tone}` : ""}" title="${escapeAttr(detail)}">${label}</span>`;
       }

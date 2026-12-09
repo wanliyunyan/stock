@@ -83,14 +83,14 @@ test("each interval header averages valid returns from the displayed portfolio",
   ];
 
   const header = context.renderHeader(displayedRows);
-  assert.match(header, /近5日[^<]*<\/span>\s*<span[^>]*>上证 \+1\.00%<\/span>\s*<span[^>]*>↑ 0\.50<\/span>/);
-  assert.match(header, /近4日[^<]*<\/span>\s*<span[^>]*>上证 -1\.00%<\/span>\s*<span[^>]*>↓ 3\.00<\/span>/);
+  assert.match(header, /近5日[^<]*<\/span>\s*<span[^>]*>上证 \+1\.00%<\/span>\s*<span[^>]*>组合 ↑ 0\.50<\/span>/);
+  assert.match(header, /近4日[^<]*<\/span>\s*<span[^>]*>上证 -1\.00%<\/span>\s*<span[^>]*>组合 ↓ 3\.00<\/span>/);
   assert.doesNotMatch(header, />组合均值/);
-  assert.match(context.renderHeader(displayedRows.slice(1)), />↓ 1\.00<\/span>/);
-  assert.match(context.renderHeader([{ [fiveDays.key]: 1 }]), />0\.00<\/span>/);
-  assert.match(context.renderHeader([]), /上证 \+1\.00%<\/span>\s*<span[^>]*>—<\/span>/);
+  assert.match(context.renderHeader(displayedRows.slice(1)), />组合 ↓ 1\.00<\/span>/);
+  assert.match(context.renderHeader([{ [fiveDays.key]: 1 }]), />组合 0\.00<\/span>/);
+  assert.match(context.renderHeader([]), /上证 \+1\.00%<\/span>\s*<span[^>]*>组合 —<\/span>/);
   context.activeSource.shanghaiIndexReturns = {};
-  assert.match(context.renderHeader(displayedRows), /上证 —<\/span>\s*<span[^>]*>—<\/span>/);
+  assert.match(context.renderHeader(displayedRows), /上证 —<\/span>\s*<span[^>]*>组合 —<\/span>/);
 });
 
 test("missing index quotes or stock returns leave the comparison unavailable", async () => {
