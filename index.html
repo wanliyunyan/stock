@@ -950,7 +950,7 @@
       box-shadow: 0 10px 24px rgba(31, 41, 55, 0.12);
     }
 
-    @media (max-width: 980px) {
+    @media (max-width: 980px), (pointer: coarse) {
       html,
       body {
         height: auto;
@@ -960,16 +960,6 @@
       .page {
         height: auto;
         overflow: visible;
-        padding: 12px;
-      }
-
-      .app-header {
-        grid-template-columns: 1fr;
-        align-items: start;
-      }
-
-      .meta-grid {
-        grid-template-columns: repeat(2, minmax(0, 1fr));
       }
 
       .table-shell,
@@ -980,6 +970,21 @@
       .table-wrap {
         max-height: 70vh;
         max-height: 70dvh;
+      }
+    }
+
+    @media (max-width: 980px) {
+      .page {
+        padding: 12px;
+      }
+
+      .app-header {
+        grid-template-columns: 1fr;
+        align-items: start;
+      }
+
+      .meta-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
       }
     }
 
