@@ -3421,11 +3421,9 @@
       function renderPortfolioComparison(average, benchmark, column) {
         const difference = Number.isFinite(benchmark) ? Number((average - benchmark).toFixed(2)) : NaN;
         const tone = toneClassFor(difference, column);
-        let label = "相对上证 —";
-        if (difference > 0) label = `跑赢上证 ${difference.toFixed(2)} 个百分点`;
-        else if (difference < 0) label = `跑输上证 ${Math.abs(difference).toFixed(2)} 个百分点`;
-        else if (difference === 0) label = "持平上证";
-        return `<span class="th-date th-portfolio-comparison${tone ? ` ${tone}` : ""}">${label}</span>`;
+        const label = formatIntervalComparison(difference);
+        const detail = `组合相对上证 ${formatSignedIntervalChange(difference, " 个百分点")}`;
+        return `<span class="th-date th-portfolio-comparison${tone ? ` ${tone}` : ""}" title="${escapeAttr(detail)}">${label}</span>`;
       }
 
       function averageIntervalChange(sourceRows, key) {
@@ -3490,10 +3488,15 @@
         const benchmark = activeSource.shanghaiIndexReturns?.[column.key];
         const difference = Number((numericValue(value) - benchmark).toFixed(2));
         const tone = toneClassFor(difference, column);
-        const arrow = difference > 0 ? "↑ " : difference < 0 ? "↓ " : "";
-        const label = Number.isFinite(difference) ? `${arrow}${Math.abs(difference).toFixed(2)}` : "—";
+        const label = formatIntervalComparison(difference);
         const detail = `同期相对上证 ${formatSignedIntervalChange(difference, " 个百分点")}`;
         return `<span class="cell-sub interval-comparison${tone ? ` ${tone}` : ""}" title="${escapeAttr(detail)}">${label}</span>`;
+      }
+
+      function formatIntervalComparison(difference) {
+        if (!Number.isFinite(difference)) return "—";
+        const arrow = difference > 0 ? "↑ " : difference < 0 ? "↓ " : "";
+        return `${arrow}${Math.abs(difference).toFixed(2)}`;
       }
 
       function formatSignedIntervalChange(value, unit) {
