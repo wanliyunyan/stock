@@ -527,6 +527,24 @@
       font-size: 12px;
     }
 
+    .interval-stock-change {
+      display: flex;
+      justify-content: flex-end;
+      align-items: baseline;
+      gap: 4px;
+    }
+
+    .interval-stock-change .cell-sub {
+      margin-top: 0;
+    }
+
+    .interval-comparison {
+      border-top: 1px solid var(--line);
+      padding-top: 3px;
+      font-size: 11px;
+      font-variant-numeric: tabular-nums;
+    }
+
     /*noinspection CssUnusedSymbol*/
     .value-up .cell-main,
     .value-up {
@@ -603,6 +621,15 @@
       font-size: 11px;
       font-weight: 650;
       text-overflow: ellipsis;
+    }
+
+    .col-interval-change .th-button {
+      padding-block: 5px;
+    }
+
+    .th-portfolio-comparison {
+      color: #526073;
+      font-variant-numeric: tabular-nums;
     }
 
     .sort-mark {
@@ -1562,7 +1589,7 @@
           }
           return requested;
         }
-        return readStoredApiBaseUrl() || defaultApiBaseUrl;
+        return readStoredApiBaseUrl() || (location.protocol === "file:" ? "" : defaultApiBaseUrl);
       }
 
       function readStoredApiBaseUrl() {
@@ -1611,7 +1638,7 @@
         } catch (error) {
           const connectionFailed = ["TypeError", "NetworkError", "AbortError", "TimeoutError"].includes(error?.name);
           if (apiBaseUrl === defaultApiBaseUrl && connectionFailed) {
-            throw new Error("暂时无法连接 Cloudflare 数据接口，请尝试开启 VPN 后刷新页面");
+            throw new Error("暂时无法连接 Cloudflare 股票数据接口。若代理已开启，请检查 workers.dev 的分流规则或切换节点后刷新。", { cause: error });
           }
           throw error;
         }
@@ -1664,16 +1691,16 @@
         };
       }
 
-      async function requestEastmoneyKlines(stock, period, signal) {
+      async function requestEastmoneyKlines(stock, period, signal, options = {}) {
         const selectedPeriod = chartPeriods[period] ? period : "101";
         const params = new URLSearchParams({
           secid: `${stock.market}.${stock.code}`,
           fields1: klineFields1,
           fields2: klineFields2,
           klt: selectedPeriod,
-          fqt: "1",
-          end: "20500101",
-          lmt: String(chartPeriods[selectedPeriod].limit),
+          fqt: options.adjustment ?? "1",
+          end: options.end ?? "20500101",
+          lmt: String(options.limit ?? chartPeriods[selectedPeriod].limit),
           _: createRequestId()
         });
         const response = await fetch(`${eastmoneyKlineApi}?${params.toString()}`, {
@@ -1721,6 +1748,63 @@
             turnover: Number(parts[10])
           };
         }).filter(row => row.date && [row.open, row.close, row.high, row.low].every(Number.isFinite));
+      }
+
+      async function loadShanghaiIndexReturns(source) {
+        const intervals = new Map();
+        for (const column of (source.columns || []).flatMap(column => column?.children || [column])) {
+          const match = column?.key?.match(/^INTERVAL_CHG\{(\d{4}-\d{2}-\d{2})\|(\d{4}-\d{2}-\d{2})\|(\d+)\|天\}$/);
+          if (match) intervals.set(column.key, { start: match[1], end: match[2], days: Number(match[3]) });
+        }
+        if (!intervals.size) return {};
+
+        const ranges = [...intervals.values()];
+        const latestEnd = ranges.map(interval => interval.end).sort().at(-1);
+        const limit = Math.max(...ranges.map(interval => {
+          const daysAfterEnd = (Date.parse(latestEnd) - Date.parse(interval.end)) / 86400000;
+          return interval.days + daysAfterEnd + 1;
+        }));
+        let returns = {};
+        try {
+          const { rows: indexRows } = await requestEastmoneyKlines({ market: "1", code: "000001" }, "101", AbortSignal.timeout(8000), {
+            adjustment: "0", end: latestEnd.replace(/-/g, ""), limit
+          });
+          returns = calculateShanghaiIndexReturns(indexRows, intervals);
+        } catch (error) {
+          console.warn("东财上证指数日线加载失败", error);
+        }
+        if (Object.keys(returns).length === intervals.size) return returns;
+
+        try {
+          const params = new URLSearchParams({ param: `sh000001,day,,${latestEnd},${limit},qfq`, _: createRequestId() });
+          const response = await fetch(`https://web.ifzq.gtimg.cn/appstock/app/fqkline/get?${params}`, {
+            cache: "no-store", signal: AbortSignal.timeout(8000)
+          });
+          if (!response.ok) throw new Error(`HTTP ${response.status}`);
+          const data = await response.json();
+          const day = data?.data?.sh000001?.day;
+          if (data?.code !== 0 || !Array.isArray(day)) throw new Error("腾讯行情未返回上证指数日线");
+          const indexRows = day.map(([date, , close]) => ({ date, close: Number(close) }));
+          return { ...calculateShanghaiIndexReturns(indexRows, intervals), ...returns };
+        } catch (error) {
+          console.warn("腾讯上证指数日线加载失败", error);
+          return returns;
+        }
+      }
+
+      function calculateShanghaiIndexReturns(indexRows, intervals) {
+        const positions = new Map(indexRows.map((row, index) => [row.date, index]));
+        const returns = {};
+        for (const [key, interval] of intervals) {
+          const startIndex = positions.get(interval.start);
+          const endIndex = positions.get(interval.end);
+          if (!startIndex || endIndex === undefined || endIndex - startIndex + 1 !== interval.days) continue;
+          // The stock interval includes the start session's move from the previous close.
+          const previousClose = indexRows[startIndex - 1].close;
+          const endClose = indexRows[endIndex].close;
+          if (previousClose > 0 && endClose > 0) returns[key] = (endClose / previousClose - 1) * 100;
+        }
+        return returns;
       }
 
       function formatMarketValue(value) {
@@ -2292,10 +2376,13 @@
           applyData(markPreviousPriceData(liveSource), { type: "loading", error: "" });
           const quoteRows = getFilteredRowsForSource(liveSource);
           // Use fresh price-dependent supplements even if a later financial request failed.
-          const quoteData = await loadQuotes(quoteRows);
+          const [quoteData, shanghaiIndexReturns] = await Promise.all([
+            loadQuotes(quoteRows),
+            loadShanghaiIndexReturns(liveSource)
+          ]);
           if (!isCurrent()) return;
           const sourceWithQuotes = mergeRealtimeQuoteData(liveSource, quoteData, quoteRows);
-          applyData(sourceWithQuotes, { type: "live", error: "" });
+          applyData({ ...sourceWithQuotes, shanghaiIndexReturns }, { type: "live", error: "" });
           if (liveSource.refreshError) showRefreshFailure(liveSource.refreshError);
         } catch (error) {
           if (!isCurrent()) return;
@@ -3280,10 +3367,10 @@
             const groupTitle = displayGroupTitle(group, sourceRows);
             firstRow.push(`<th class="group-head" colspan="${group.children.length}"><div class="group-head-inner">${escapeHtml(groupTitle)}</div></th>`);
             group.children.forEach(column => {
-              secondRow.push(renderHeaderCell(column, false, group.childLabelMode || "subtitle"));
+              secondRow.push(renderHeaderCell(column, false, group.childLabelMode || "subtitle", sourceRows));
             });
           } else {
-            firstRow.push(renderHeaderCell(group.column, true, ""));
+            firstRow.push(renderHeaderCell(group.column, true, "", sourceRows));
           }
         });
         return `<thead><tr>${firstRow.join("")}</tr><tr>${secondRow.join("")}</tr></thead>`;
@@ -3302,7 +3389,7 @@
         return group.title;
       }
 
-      function renderHeaderCell(column, rowSpan, childLabelMode) {
+      function renderHeaderCell(column, rowSpan, childLabelMode, sourceRows = []) {
         const stickyClass = stickyClassFor(column.key);
         const widthClass = widthClassFor(column.key);
         const mark = sortState.key === column.key ? `<span class="sort-mark">${sortState.direction === "desc" ? "↓" : "↑"}</span>` : "";
@@ -3312,13 +3399,45 @@
           ? cleanTitle
           : (childLabelMode ? (subtitle || cleanTitle) : cleanTitle);
         const date = childLabelMode === "title-date" || !childLabelMode ? subtitle : "";
+        const isInterval = isIntervalChangeColumn(column.key);
+        const detail = isInterval
+          ? [cleanTitle, subtitle, "当前筛选结果的等权涨跌幅与同期上证指数比较"].filter(Boolean).join(" · ")
+          : column.description || cleanTitle;
+        const indexReturn = activeSource.shanghaiIndexReturns?.[column.key];
+        const portfolioAverage = isInterval ? averageIntervalChange(sourceRows, column.key) : NaN;
+        const secondaryLabel = isInterval
+          ? `上证 ${formatSignedIntervalChange(indexReturn, "%")}`
+          : date;
         return `
           <th class="${stickyClass} ${widthClass}" ${rowSpan ? 'rowspan="2"' : ""}>
-            <button class="th-button" type="button" data-sort-key="${escapeAttr(column.key)}" title="${escapeAttr(column.description || cleanTitle)}">
+            <button class="th-button" type="button" data-sort-key="${escapeAttr(column.key)}" title="${escapeAttr(detail)}">
               <span class="th-title">${escapeHtml(label)}${mark}</span>
-              ${date ? `<span class="th-date">${escapeHtml(date)}</span>` : ""}
+              ${secondaryLabel ? `<span class="th-date">${escapeHtml(secondaryLabel)}</span>` : ""}
+              ${isInterval ? renderPortfolioComparison(portfolioAverage, indexReturn, column) : ""}
             </button>
           </th>`;
+      }
+
+      function renderPortfolioComparison(average, benchmark, column) {
+        const difference = Number.isFinite(benchmark) ? Number((average - benchmark).toFixed(2)) : NaN;
+        const tone = toneClassFor(difference, column);
+        let label = "相对上证 —";
+        if (difference > 0) label = `跑赢上证 ${difference.toFixed(2)} 个百分点`;
+        else if (difference < 0) label = `跑输上证 ${Math.abs(difference).toFixed(2)} 个百分点`;
+        else if (difference === 0) label = "持平上证";
+        return `<span class="th-date th-portfolio-comparison${tone ? ` ${tone}` : ""}">${label}</span>`;
+      }
+
+      function averageIntervalChange(sourceRows, key) {
+        let total = 0;
+        let count = 0;
+        for (const row of sourceRows) {
+          const change = numericValue(row[key]);
+          if (!Number.isFinite(change)) continue;
+          total += change;
+          count++;
+        }
+        return count ? total / count : NaN;
       }
 
       function renderBody(data) {
@@ -3360,7 +3479,27 @@
         const stale = row.stalePriceKeys?.includes(key);
         const quoteDate = realtimeQuoteKeys.includes(key) ? row.priceDataTime || "" : "";
         const title = [stale ? "本次未更新，未取得最新数据确认" : "", quoteDate ? `行情时间：${quoteDate}` : ""].filter(Boolean).join("；");
-        return `<td class="${stickyClass} ${widthClass} ${alignClass} ${toneClass}"${title ? ` title="${escapeAttr(title)}"` : ""}>${content}${stale ? '<span class="cell-sub">未更新</span>' : ""}</td>`;
+        const staleNotice = stale ? '<span class="cell-sub">未更新</span>' : "";
+        const cellContent = isIntervalChangeColumn(key)
+          ? `<span class="interval-stock-change">${content}${staleNotice}</span>${renderIntervalComparison(row[key], column)}`
+          : content + staleNotice;
+        return `<td class="${stickyClass} ${widthClass} ${alignClass} ${toneClass}"${title ? ` title="${escapeAttr(title)}"` : ""}>${cellContent}</td>`;
+      }
+
+      function renderIntervalComparison(value, column) {
+        const benchmark = activeSource.shanghaiIndexReturns?.[column.key];
+        const difference = Number((numericValue(value) - benchmark).toFixed(2));
+        const tone = toneClassFor(difference, column);
+        const arrow = difference > 0 ? "↑ " : difference < 0 ? "↓ " : "";
+        const label = Number.isFinite(difference) ? `${arrow}${Math.abs(difference).toFixed(2)}` : "—";
+        const detail = `同期相对上证 ${formatSignedIntervalChange(difference, " 个百分点")}`;
+        return `<span class="cell-sub interval-comparison${tone ? ` ${tone}` : ""}" title="${escapeAttr(detail)}">${label}</span>`;
+      }
+
+      function formatSignedIntervalChange(value, unit) {
+        if (!Number.isFinite(value)) return "—";
+        const rounded = Number(value.toFixed(2));
+        return `${rounded > 0 ? "+" : ""}${rounded.toFixed(2)}${unit}`;
       }
 
       function formatValue(value, column, row) {

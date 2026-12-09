@@ -50,6 +50,7 @@ test("refresh sends only filtered rows to the realtime quote request", async () 
       quoteRequests.push(sourceRows.map(row => row.SECURITY_CODE));
       return { rows: [], errors: [] };
     },
+    loadShanghaiIndexReturns: async () => ({ example: 1 }),
     mergeRealtimeQuoteData: source => source,
     applyData: source => { context.activeSource = source; },
     showRefreshFailure: error => { throw error; },
@@ -62,4 +63,5 @@ test("refresh sends only filtered rows to the realtime quote request", async () 
   await context.runRefresh();
 
   assert.deepEqual(quoteRequests, [["000002"]]);
+  assert.equal(context.activeSource.shanghaiIndexReturns.example, 1);
 });
