@@ -11,6 +11,22 @@ test("local filter note tells users to refresh realtime quotes manually", () => 
   assert.match(page, /修改条件后，请手动点击刷新以获取筛选结果的最新行情/);
 });
 
+test("loading locks filter controls across pool switches and unlocks on success or failure", () => {
+  const filterControls = [{ value: "5" }, { value: "reported" }, {}, {}];
+  const refreshButton = filterControls[2];
+  const context = vm.createContext({ filterControls, refreshButton });
+  const lock = page.match(/function setFilterLoading\(loading\) \{[\s\S]*?\n      \}/)[0];
+  vm.runInContext(lock, context);
+  assert.match(page, /setFilterLoading\(dataStatus.type === "loading"\)/);
+  for (const status of ["loading", "loading", "live", "loading", "error"]) {
+    const loading = status === "loading";
+    context.setFilterLoading(loading);
+    assert.ok(filterControls.every(control => control.disabled === loading));
+    assert.equal(refreshButton.textContent, loading ? "刷新中" : "刷新");
+    assert.equal(filterControls[0].value, "5");
+  }
+});
+
 test("the complete pool receives quotes before financial filters run", () => {
   assert.ok(refreshLiveData, "refreshLiveData should remain a named function");
   const source = refreshLiveData[0];

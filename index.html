@@ -364,8 +364,11 @@
       color: var(--accent);
     }
 
-    .refresh-button:disabled {
-      opacity: 0.6;
+    .online-filter input:disabled,
+    .filter-panel :is(input, select, button):disabled {
+      background: #f1f5f9;
+      border-color: var(--line);
+      color: var(--muted);
       cursor: wait;
     }
 
@@ -1349,6 +1352,7 @@
       const reportDisclosureSelect = document.getElementById("reportDisclosureSelect");
       const refreshButton = document.getElementById("refreshButton");
       const resetButton = document.getElementById("resetButton");
+      const filterControls = document.querySelectorAll(".online-filter input, .filter-panel :is(input, select, button)");
       const visitCount = document.getElementById("visitCount");
       const chartPopover = document.getElementById("chartPopover");
       const chartTitle = document.getElementById("chartTitle");
@@ -2536,8 +2540,6 @@
         const isCurrent = () => requestId === liveRequestId;
         liveInFlight = true;
         livePending = false;
-        refreshButton.disabled = true;
-        refreshButton.textContent = "刷新中";
         const loadQuotes = quoteRows => {
           if (!quoteRows.length || !isCurrent()) return Promise.resolve({ rows: [], errors: [] });
           return fetchRealtimeQuotes(quoteRows, isCurrent)
@@ -2562,8 +2564,6 @@
           showRefreshFailure(error);
         } finally {
           liveInFlight = false;
-          refreshButton.disabled = false;
-          refreshButton.textContent = "刷新";
           // Only continue when the user committed another query during this request.
           if (livePending) refreshLiveData();
         }
@@ -3095,7 +3095,13 @@
         return String(av || "").localeCompare(String(bv || ""), "zh-CN", { numeric: true }) * direction;
       }
 
+      function setFilterLoading(loading) {
+        filterControls.forEach(control => { control.disabled = loading; });
+        refreshButton.textContent = loading ? "刷新中" : "刷新";
+      }
+
       function render() {
+        setFilterLoading(dataStatus.type === "loading");
         const filtered = getFilteredRows();
         table.innerHTML = `${renderHeader(filtered)}${renderBody(filtered)}`;
         updateStickyOffsets();
