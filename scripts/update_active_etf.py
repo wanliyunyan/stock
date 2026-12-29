@@ -1,4 +1,5 @@
-"""用沪深交易所同一交易日的 PCF 更新data 目录中的主动 ETF 股票名单。"""
+"""用沪深交易所同一交易日的 PCF 更新主动 ETF 股票名单和持有基金数。"""
+from collections import Counter
 from datetime import datetime
 from stock_pool import save_pool
 import re
@@ -55,19 +56,20 @@ def shenzhen(fund, day, date):
 
 
 def main():
-    codes = set()
+    # stocks() 对单份清单去重，因此同一只基金对同一只股票只计一次。
+    counts = Counter()
     day = None
     for fund in SH:
         current, members = shanghai(fund)
         if day and current != day:
             raise ValueError("沪市清单日期不一致")
         day = current
-        codes.update(members)
+        counts.update(members)
     date = datetime.strptime(day, "%Y%m%d").date().isoformat()
     for fund in SZ:
-        codes.update(shenzhen(fund, day, date))
-    save_pool("active-etf", date, sorted(codes))
-    print(date, len(SH + SZ), "只主动 ETF，去重后", len(codes), "只股票")
+        counts.update(shenzhen(fund, day, date))
+    save_pool("active-etf", date, sorted(counts), holding_counts=counts)
+    print(date, len(SH + SZ), "只主动 ETF，去重后", len(counts), "只股票")
 
 
 if __name__ == "__main__":

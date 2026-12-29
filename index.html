@@ -157,6 +157,7 @@
       font-weight: 600;
     }
 
+    #etfCountFilter[hidden],
     #indexList[hidden],
     .query-controls.index-mode :is(.query-rest, .online-filter, .contract-hard-rule) {
       display: none;
@@ -1137,6 +1138,10 @@
               <span class="range-label">搜索代码、名称</span>
               <input class="control" id="searchInput" type="search" autocomplete="off" placeholder="输入代码或名称">
             </label>
+            <label class="range-filter" id="etfCountFilter" hidden title="同一只股票在每只主动 ETF 的申赎清单中最多计一次。填 3 表示至少出现 3 次。">
+              <span class="range-label">主动 ETF 最少出现次数</span>
+              <input class="range-input" id="etfCountMinInput" type="number" min="1" max="18" step="1" value="1" inputmode="numeric" placeholder="1–18">
+            </label>
             <label class="range-filter report-filter">
               <span class="range-label">当季财报进度</span>
               <select class="control" id="reportDisclosureSelect" aria-label="按当季财报披露进度筛选">
@@ -1298,6 +1303,10 @@
             new Set(codes).size !== codes.length || !codes.every(code => typeof code === "string" && /^\d{6}$/.test(code))) {
           throw new Error("股票池数据不完整");
         }
+        if (id === "active-etf" && !codes.every(code => {
+          const count = pool.holdingCounts?.[code];
+          return Number.isInteger(count) && count >= 1 && count <= 18;
+        })) throw new Error("主动 ETF 出现次数缺失或无效");
         return pool;
       }
 
@@ -1336,6 +1345,7 @@
           : `https://oss-ch.csindex.com.cn/static/html/csindex/public/uploads/file/autofile/cons/${id}cons.xls`;
       }
       const searchInput = document.getElementById("searchInput");
+      const etfCountMinInput = document.getElementById("etfCountMinInput");
       const reportDisclosureSelect = document.getElementById("reportDisclosureSelect");
       const refreshButton = document.getElementById("refreshButton");
       const resetButton = document.getElementById("resetButton");
@@ -1515,6 +1525,7 @@
         const list = document.getElementById("indexList");
         const etfSummary = document.getElementById("etfSummary");
         etfSummary.hidden = index?.id !== "active-etf";
+        document.getElementById("etfCountFilter").hidden = etfSummary.hidden;
         list.hidden = !index || index?.id === "active-etf";
         if (!list.hidden) {
           list.href = indexListUrl(index.id);
@@ -1535,6 +1546,10 @@
       });
 
       searchInput.addEventListener("input", render);
+      etfCountMinInput.addEventListener("input", render);
+      etfCountMinInput.addEventListener("blur", () => {
+        etfCountMinInput.value = String(minimumEtfCount());
+      });
       reportDisclosureSelect.addEventListener("change", () => {
         setDefaultRoeFilter();
         render();
@@ -1556,6 +1571,7 @@
       });
       resetButton.addEventListener("click", () => {
         searchInput.value = "";
+        if (currentMode === "active-etf") etfCountMinInput.value = "1";
         reportDisclosureSelect.value = selectedIndex() ? "all" : "reported";
         clearNumericFilters(localNumericFilters);
         render();
@@ -2379,14 +2395,21 @@
         return 1000;
       }
 
+      function minimumEtfCount() {
+        return Math.min(18, Math.max(1, Math.ceil(Number(etfCountMinInput.value) || 1)));
+      }
+
       function getFilteredRowsForSource(source, sourceRows = source && source.rows || []) {
         const keyword = searchInput.value.trim().toLowerCase();
+        const etfCounts = source.indexCode === "active-etf" ? stockPools.get("active-etf").holdingCounts : null;
+        const minCount = etfCounts ? minimumEtfCount() : 1;
         const sourceFilterKeys = Object.fromEntries(numericFilters.map(filter => [filter.id, findFilterColumnKey(filter, source)]));
         const contractColumns = recentContractLiabilityValueColumns(
           ((source && source.columns) || []).flatMap(column => column.children || [column])
         );
         const disclosureRows = filterRowsByReportDisclosure(source, sourceRows, reportDisclosureSelect.value);
         return disclosureRows.filter(row => {
+          if (etfCounts && etfCounts[row.SECURITY_CODE] < minCount) return false;
           if (!source.indexCode && !source.contractSample &&
               !passesContractLiabilityRequirement(row, source, contractColumns)) return false;
           if (!passesNumericFilters(row, sourceFilterKeys)) return false;

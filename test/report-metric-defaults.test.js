@@ -498,6 +498,29 @@ for (const [id, count] of Object.entries(indexSizes)) {
   });
 }
 
+test("ETF minimum counts distinct funds and only narrows the ETF view", async () => {
+  const context = createContext();
+  await loadPool(context, "active-etf");
+  const { codes, holdingCounts } = context.stockPools.get("active-etf");
+  assert.equal(Object.keys(holdingCounts).length, codes.length);
+  const source = { indexCode: "active-etf", columns: [], rows: codes.map(SECURITY_CODE => ({ SECURITY_CODE })) };
+  Object.assign(context, {
+    etfCountMinInput: { value: "1" }, searchInput: { value: "" },
+    reportDisclosureSelect: { value: "all" }, compareRows: () => 0
+  });
+  const visible = () => Array.from(context.getFilteredRowsForSource(source), row => row.SECURITY_CODE);
+  assert.deepEqual(visible(), Array.from(codes));
+  context.etfCountMinInput.value = "3";
+  assert.deepEqual(visible(), Array.from(codes).filter(code => holdingCounts[code] >= 3));
+  context.etfCountMinInput.value = "19";
+  assert.equal(context.minimumEtfCount(), 18);
+  context.etfCountMinInput.value = "";
+  assert.equal(context.minimumEtfCount(), 1);
+  context.etfCountMinInput.value = "18";
+  source.indexCode = "931052";
+  assert.deepEqual(visible(), Array.from(codes));
+});
+
 test("active ETF mode batches the union without dropping stocks or mixing query scopes", async () => {
   const progress = {};
   const context = vm.createContext({
