@@ -151,6 +151,17 @@
       min-width: 0;
     }
 
+    #screenMode {
+      width: auto;
+      max-width: 100%;
+      font-weight: 600;
+    }
+
+    #indexList[hidden],
+    .query-controls.index-mode :is(.query-rest, .online-filter, .contract-hard-rule) {
+      display: none;
+    }
+
     .query-rest {
       color: var(--muted);
       font-weight: 700;
@@ -1055,7 +1066,7 @@
     <header class="app-header">
       <div>
         <p class="eyebrow">东方财富条件选股</p>
-        <h1>合同负债增长筛选结果</h1>
+        <h1 id="screenTitle">合同负债增长筛选结果</h1>
       </div>
       <div class="meta-grid" aria-label="数据概览">
         <div class="meta-item">
@@ -1075,10 +1086,19 @@
 
     <main>
       <section class="query-band">
-        <div class="query-controls" aria-label="合同负债筛选条件">
+        <div class="query-controls" aria-label="选股条件">
+          <select class="control" id="screenMode" aria-label="筛选方式" autocomplete="off">
+            <option value="contract">按合同负债增长筛选</option>
+            <option value="active-etf" disabled>主动 ETF 持仓（18 只合并去重）</option>
+            <optgroup id="indexOptions" label="按指数筛选"></optgroup>
+          </select>
+          <input type="file" id="localPoolFiles" hidden multiple accept=".json" aria-label="从 data 目录选择指数和 ETF 名单" title="本地打开页面时，请从 data 目录多选指数和 ETF 的 JSON 文件">
+          <a class="source-link" id="indexList" hidden>成分股名单</a>
+          <span id="etfSummary" hidden title="按沪深交易所申购赎回清单估算，剔除申赎现金及数量和替代金额均为零的记录。与实际持仓可能有差异。"></span>
+          <span id="etfProgress" role="status"></span>
           <span class="band-note band-note-remote">远程筛选东财数据</span>
-          <span class="remote-count" aria-label="从东方财富筛选出来的股票数量">
-            <span>东财筛出</span>
+          <span class="remote-count" aria-label="应用本地筛选前的股票池数量">
+            <span>股票池</span>
             <strong id="remoteCount">-</strong>
             <span>只</span>
           </span>
@@ -1120,14 +1140,15 @@
             <label class="range-filter report-filter">
               <span class="range-label">当季财报进度</span>
               <select class="control" id="reportDisclosureSelect" aria-label="按当季财报披露进度筛选">
-                <option value="reported">本季已披露</option>
+                <option value="all">全部披露状态</option>
+                <option value="reported" selected>本季已披露</option>
                 <option value="pending">本季待披露</option>
               </select>
             </label>
             <label class="range-filter">
               <span class="range-label">净资产收益率</span>
               <span class="range-inputs">
-                <input class="range-input" id="roeMinInput" type="number" step="0.01" inputmode="decimal" placeholder="最小" aria-label="净资产收益率最小值">
+                <input class="range-input" id="roeMinInput" type="number" step="0.01" value="7.5" inputmode="decimal" placeholder="最小" aria-label="净资产收益率最小值">
                 <input class="range-input" id="roeMaxInput" type="number" step="0.01" inputmode="decimal" placeholder="最大" aria-label="净资产收益率最大值">
               </span>
             </label>
@@ -1251,6 +1272,69 @@
       const table = document.getElementById("stockTable");
       const tableWrap = document.getElementById("tableWrap");
       const tableLoadingOverlay = document.getElementById("tableLoadingOverlay");
+      const screenMode = document.getElementById("screenMode");
+      const poolSizes = {
+        "931052": 100, "931446": 100, "931526": 50, "932315": 50, "932365": 100,
+        "932366": 50, "932368": 50, "980081": 100, "980092": 100, "active-etf": null
+      };
+      const stockPools = new Map();
+
+      function selectedIndex() {
+        return stockPools.get(screenMode.value);
+      }
+
+      async function readPool(id, file) {
+        let pool;
+        if (file) {
+          pool = JSON.parse(await file.text());
+        } else {
+          const response = await fetch(`data/${id}.json`, { cache: "no-store", signal: AbortSignal.timeout(10000) });
+          if (!response.ok) throw new Error(`HTTP ${response.status}`);
+          pool = await response.json();
+        }
+        const codes = pool.codes;
+        if (pool.id !== id || !pool.name || !/^\d{4}-\d{2}-\d{2}$/.test(pool.date) ||
+            !Array.isArray(codes) || !codes.length || (poolSizes[id] && codes.length !== poolSizes[id]) ||
+            new Set(codes).size !== codes.length || !codes.every(code => typeof code === "string" && /^\d{6}$/.test(code))) {
+          throw new Error("股票池数据不完整");
+        }
+        return pool;
+      }
+
+      function loadStockPools(files) {
+        const local = location.protocol === "file:";
+        const picker = document.getElementById("localPoolFiles");
+        picker.hidden = !local;
+        if (local && !files) {
+          picker.addEventListener("change", () => loadStockPools(Array.from(picker.files)));
+        }
+        const group = document.getElementById("indexOptions");
+        for (const id of Object.keys(poolSizes).sort()) {
+          let option = screenMode.querySelector(`option[value="${id}"]`);
+          if (!option) {
+            option = new Option(id, id);
+            group.append(option);
+          }
+          if (stockPools.has(id)) continue;
+          option.disabled = true;
+          const file = files?.find(item => item.name === `${id}.json`);
+          if (local && !file) continue;
+          readPool(id, file).then(pool => {
+            stockPools.set(id, pool);
+            option.textContent = id === "active-etf" ? pool.name : `${id} · ${pool.name}`;
+            option.disabled = false;
+          }).catch(error => {
+            option.textContent = `${id} · 名单加载失败`;
+            console.warn("股票池加载失败", id, error);
+          });
+        }
+      }
+
+      function indexListUrl(id) {
+        return id.startsWith("98")
+          ? `https://www.cnindex.com.cn/sample-detail/download?indexcode=${id}`
+          : `https://oss-ch.csindex.com.cn/static/html/csindex/public/uploads/file/autofile/cons/${id}cons.xls`;
+      }
       const searchInput = document.getElementById("searchInput");
       const reportDisclosureSelect = document.getElementById("reportDisclosureSelect");
       const refreshButton = document.getElementById("refreshButton");
@@ -1358,6 +1442,7 @@
         "MARKET_NUM",
         "STOCK_FLAG_NUM",
         "CHG",
+        "ZS",
         "TRADEMARKET",
         "IF_DELISTING",
         "PCHG",
@@ -1381,6 +1466,7 @@
       let liveRequestId = 0;
       let liveInFlight = false;
       let livePending = false;
+      let preferDailyContract = true;
       let lastDefaultRoeValue = null;
       let searchQueue = Promise.resolve();
       let lastSearchRequestAt = 0;
@@ -1401,7 +1487,13 @@
         rows: []
       };
 
+      // 定时任务只按合同负债选样，不运行页面财务筛选或行情查询。
+      if (location.protocol === "file:" && window.generateDailyContract === true) {
+        window.dailyContractResult = buildDailyContract();
+        return;
+      }
       applyData(emptySource, { type: "loading", error: "" });
+      loadStockPools();
       recordPageVisit();
       if (apiBaseUrl || isLocalDev) {
         clearLegacyDataCache();
@@ -1409,6 +1501,38 @@
       } else {
         applyData(emptySource, { type: "error", error: "请先配置 Worker 地址，例如 ?api=https://xxx.workers.dev" });
       }
+
+      const localInputs = [searchInput, reportDisclosureSelect,
+        ...localNumericFilters.flatMap(filter => [filter.minInput, filter.maxInput])];
+      const savedFilters = new Map();
+      let currentMode = screenMode.value;
+      screenMode.addEventListener("change", () => {
+        savedFilters.set(currentMode, localInputs.map(input => input.value));
+        currentMode = screenMode.value;
+        const index = selectedIndex();
+        screenMode.closest(".query-controls").classList.toggle("index-mode", Boolean(index));
+        document.getElementById("etfProgress").textContent = "";
+        const list = document.getElementById("indexList");
+        const etfSummary = document.getElementById("etfSummary");
+        etfSummary.hidden = index?.id !== "active-etf";
+        list.hidden = !index || index?.id === "active-etf";
+        if (!list.hidden) {
+          list.href = indexListUrl(index.id);
+          list.textContent = `成分股名单（${index.date}）`;
+        }
+        if (!etfSummary.hidden) {
+          etfSummary.textContent = `${index.date} 申赎清单估算 · 去重后 ${index.codes.length} 只`;
+        }
+        document.getElementById("screenTitle").textContent = index?.id === "active-etf"
+          ? "18 只主动 ETF 合并持仓" : index
+          ? `${index.name}（${index.id}）成分股` : "合同负债增长筛选结果";
+        const saved = savedFilters.get(currentMode);
+        localInputs.forEach((input, i) => {
+          input.value = saved ? saved[i] : input === reportDisclosureSelect ? "all" : input.defaultValue;
+        });
+        applyData(emptySource, { type: "loading", error: "" });
+        requestLiveUpdate(currentMode === "contract");
+      });
 
       searchInput.addEventListener("input", render);
       reportDisclosureSelect.addEventListener("change", () => {
@@ -1424,7 +1548,7 @@
         [filter.minInput, filter.maxInput].forEach(input => {
           if (!input) return;
           input.addEventListener("input", () => { ++liveRequestId; livePending = false; });
-          input.addEventListener("change", requestLiveUpdate);
+          input.addEventListener("change", () => requestLiveUpdate());
         });
       });
       refreshButton.addEventListener("click", () => {
@@ -1432,7 +1556,7 @@
       });
       resetButton.addEventListener("click", () => {
         searchInput.value = "";
-        reportDisclosureSelect.value = "reported";
+        reportDisclosureSelect.value = selectedIndex() ? "all" : "reported";
         clearNumericFilters(localNumericFilters);
         render();
       });
@@ -1459,6 +1583,7 @@
       }
 
       function setDefaultRoeFilter() {
+        if (activeSource.indexCode) return;
         const roeFilter = numericFilters.find(filter => filter.id === "roe");
         const roeColumn = latestReportMetricColumnForPrefix(leafColumns, "ROE_WEIGHT");
         if (!roeFilter || !roeColumn) return;
@@ -1582,7 +1707,7 @@
       }
 
       function marketPrefixForRow(row) {
-        return marketCodeForRow(row) === "1" ? "sh" : "sz";
+        return marketLabel(marketCodeForRow(row), row.SECURITY_CODE).toLowerCase();
       }
 
       function quoteDetailUrlForRow(row) {
@@ -1868,8 +1993,7 @@
       }
 
       function setMeta() {
-        const remoteTotal = activeSource.total || rows.length;
-        document.getElementById("remoteCount").textContent = String(remoteTotal);
+        document.getElementById("remoteCount").textContent = String(rows.length);
         document.getElementById("quoteTime").textContent = activeSource.quoteTime || activeSource.searchCodeTime || "-";
         document.getElementById("sourceId").textContent = activeSource.resultXcId || "-";
         document.getElementById("sourceLink").href = activeSource.sourceUrl || sourceMeta.sourceUrl || "#";
@@ -1956,8 +2080,12 @@
       }
 
       function recentContractLiabilityValueColumns(columns) {
-        return columns
-          .filter(column => column && isContractLiabilityValueKey(column.key))
+        // 东财可能把同一报告期同时放在分组子列和顶层列中，按期只取一次。
+        const periods = new Map();
+        for (const column of columns) {
+          if (column && isContractLiabilityValueKey(column.key)) periods.set(column.key, column);
+        }
+        return [...periods.values()]
           .sort((a, b) => reportDateSortValue(b) - reportDateSortValue(a))
           .slice(0, 5);
       }
@@ -2259,7 +2387,8 @@
         );
         const disclosureRows = filterRowsByReportDisclosure(source, sourceRows, reportDisclosureSelect.value);
         return disclosureRows.filter(row => {
-          if (!passesContractLiabilityRequirement(row, source, contractColumns)) return false;
+          if (!source.indexCode && !source.contractSample &&
+              !passesContractLiabilityRequirement(row, source, contractColumns)) return false;
           if (!passesNumericFilters(row, sourceFilterKeys)) return false;
           if (!keyword) return true;
           const haystack = [row["SECURITY_CODE"], row["SECURITY_SHORT_NAME"]].join(" ").toLowerCase();
@@ -2272,6 +2401,7 @@
       }
 
       function filterRowsByReportDisclosure(source, sourceRows, mode) {
+        if (mode === "all") return sourceRows.slice();
         const latestReportDate = latestReportDateForSource(source, sourceRows);
         if (!latestReportDate) return sourceRows.slice();
         return sourceRows.filter(row => {
@@ -2367,7 +2497,8 @@
         });
       }
 
-      function requestLiveUpdate() {
+      function requestLiveUpdate(useDaily = false) {
+        preferDailyContract = useDaily;
         ++liveRequestId;
         dataStatus = { type: "loading", error: "" };
         render();
@@ -2393,11 +2524,8 @@
         try {
           const liveSource = await fetchLiveSource(query, supplementalQueries, isCurrent);
           if (!isCurrent()) return;
-          // Apply the completed source first so every local filter, including cash conversion,
-          // contributes to the candidate set before any realtime quote request is sent.
-          applyData(markPreviousPriceData(liveSource), { type: "loading", error: "" });
-          const quoteRows = getFilteredRowsForSource(liveSource);
-          // Use fresh price-dependent supplements even if a later financial request failed.
+          // 整个股票池先更新行情，避免用旧估值提前排除股票。
+          const quoteRows = liveSource.rows;
           const [quoteData, shanghaiIndexReturns] = await Promise.all([
             loadQuotes(quoteRows),
             loadShanghaiIndexReturns(liveSource)
@@ -2431,9 +2559,116 @@
         } catch { /* Data loading does not depend on browser storage. */ }
       }
 
+      function contractSampleRows(source) {
+        const columns = recentContractLiabilityValueColumns(source.columns);
+        return source.rows.filter(row => passesContractLiabilityRequirement(row, source, columns));
+      }
+
+      async function buildDailyContract() {
+        const query = buildLiveQuery();
+        const source = normalizeEastmoneyResponse(await requestEastmoney(query), query);
+        if (!source.rows.length || source.rows.length !== Number(source.total)) {
+          throw new Error("合同负债候选股数据不完整");
+        }
+        const identity = ["SERIAL", "SECURITY_CODE", "SECURITY_SHORT_NAME", "MARKET_NUM", "MARKET_SHORT_NAME"];
+        const columns = source.columns.filter(({ key }) =>
+          identity.includes(key) || isContractLiabilityKey(key) || isGrowthRateColumn(key));
+        const rows = contractSampleRows(source).map(row =>
+          Object.fromEntries(columns.map(({ key }) => [key, row[key]])));
+        const sample = { contractSample: true, query, columns, rows, total: source.total,
+          sourceUrl: source.sourceUrl, resultXcId: source.resultXcId, searchCodeTime: source.searchCodeTime,
+          screenedAt: formatQuoteDateTime(Date.now() / 1000) };
+        if (!validContractSource(sample)) throw new Error("合同负债样本校验失败");
+        return sample;
+      }
+
+      function validContractSource(source) {
+        if (source?.contractSample !== true || !Array.isArray(source.rows) || !(Number(source.total) >= source.rows.length) ||
+            !Array.isArray(source.columns) || recentContractLiabilityValueColumns(source.columns).length !== 5) return false;
+        const codes = source.rows.map(row => row.SECURITY_CODE);
+        return codes.every(code => /^\d{6}$/.test(code)) && new Set(codes).size === codes.length &&
+          contractSampleRows(source).length === codes.length;
+      }
+
+      async function readDailyContract(query) {
+        if (location.protocol === "file:" || apiBaseUrl !== defaultApiBaseUrl) return null;
+        try {
+          const today = formatQuoteDateTime(Date.now() / 1000).slice(0, 10);
+          const response = await fetch(`data/contract-daily.json?date=${today}`, {
+            cache: "no-store", signal: AbortSignal.timeout(5000)
+          });
+          if (!response.ok) return null;
+          const data = await response.json();
+          if (data.query === query && data.screenedAt?.slice(0, 10) === today &&
+              validContractSource(data)) return data;
+        } catch (error) {
+          console.warn("今日预筛结果不可用，改用实时查询", error);
+        }
+        return null;
+      }
+
       async function fetchLiveSource(query, supplementalQueries, isCurrent = () => true) {
+        const index = selectedIndex();
+        if (!index && preferDailyContract) {
+          const daily = await readDailyContract(query);
+          if (!isCurrent()) return emptySource;
+          if (daily) return loadStockMetrics(daily, supplementalQueries, isCurrent);
+        }
+        if (!index || index.id !== "active-etf") return fetchStockBatch(query, supplementalQueries, isCurrent, index);
+
+        // 东财会静默截断长代码串。每批沿用指数查询的 100 只上限，校验后再合并。
+        const batches = [];
+        const size = 100;
+        const progress = document.getElementById("etfProgress");
+        const prefix = index.codes.join(",");
+        try {
+          for (let i = 0; i < index.codes.length && isCurrent(); i += size) {
+            const codes = index.codes.slice(i, i + size);
+            progress.textContent = `已核对 ${i} / ${index.codes.length} 只，正在获取第 ${batches.length + 1} / ${Math.ceil(index.codes.length / size)} 批`;
+            const forBatch = value => value.replace(prefix, codes.join(","));
+            const batch = await fetchStockBatch(forBatch(query), supplementalQueries.map(forBatch),
+              isCurrent, { id: index.id, codes });
+            if (!isCurrent()) return emptySource;
+            if (batch.refreshError) throw batch.refreshError;
+            batches.push(batch);
+          }
+          return isCurrent() ? combineStockBatches(batches, query) : emptySource;
+        } finally {
+          progress.textContent = "";
+        }
+      }
+
+      function combineStockBatches(batches, query) {
+        const columns = new Map();
+        for (const batch of batches) {
+          for (const column of batch.columns) {
+            if (!columns.has(column.key)) columns.set(column.key, column);
+          }
+        }
+        const rows = batches.flatMap(batch => batch.rows)
+          .map((row, i) => ({ ...row, SERIAL: String(i + 1) }));
+        return { ...batches[0], query, rows, total: rows.length, columns: [...columns.values()],
+          resultXcId: "", sourceUrl: sourceMeta.sourceUrl };
+      }
+
+      async function fetchStockBatch(query, supplementalQueries, isCurrent, index) {
         const apiData = await requestEastmoney(query);
         const source = normalizeEastmoneyResponse(apiData, query);
+        if (index) {
+          const received = new Set(source.rows.map(row => row.SECURITY_CODE));
+          if (source.rows.length !== index.codes.length || index.codes.some(code => !received.has(code))) {
+            const label = index.id === "active-etf" ? "主动 ETF 申赎清单" : `${index.id} 成分股名单`;
+            throw new Error(`东财返回的股票与${label}不一致`);
+          }
+          source.indexCode = index.id;
+        } else {
+          source.rows = contractSampleRows(source);
+          source.contractSample = true;
+        }
+        return loadStockMetrics(source, supplementalQueries, isCurrent);
+      }
+
+      async function loadStockMetrics(source, supplementalQueries, isCurrent) {
         if (!isCurrent() || !source.rows.length) {
           return addCashConversionMetric(source, { rows: [], failed: false }, cashConversionPeriods(source));
         }
@@ -2681,6 +2916,20 @@
       }
 
       function buildSupplementalMetricQueries() {
+        const index = selectedIndex();
+        if (index) {
+          const indexCodeList = index.codes.join(",");
+          // 东财查询毛利率时会排除金融股，单独补充，保留其他指标。
+          const grossMargin = "最新报告期毛利率";
+          const metrics = valuationHealthMetricQueryParts.filter(part => part !== grossMargin);
+          return [
+            // 用“增长率”取数，避免东财把“增长”解析成只保留正增长的条件。
+            buildEastmoneyQuery([indexCodeList, "合同负债环比增长率", "合同负债同比增长率"]),
+            buildEastmoneyQuery([indexCodeList, ...metrics, ...intervalChangeQueryParts]),
+            buildEastmoneyQuery([indexCodeList, ...dividendColumnQueryParts]),
+            buildEastmoneyQuery([indexCodeList, grossMargin])
+          ];
+        }
         return [
           buildEastmoneyQuery([
             ...liveFilterQueryParts(),
@@ -2695,6 +2944,8 @@
       }
 
       function liveFilterQueryParts() {
+        const index = selectedIndex();
+        if (index) return [index.codes.join(",")];
         return [
           growthCondition("合同负债环比增长", qoqThresholdInput, document.getElementById("qoqMaxInput")),
           growthCondition("合同负债同比增长", yoyThresholdInput, document.getElementById("yoyMaxInput")),
@@ -2829,6 +3080,9 @@
         const notice = document.getElementById("dataNotice");
         const previousQuery = activeSource.query && activeSource.query !== buildLiveQuery();
         const messages = [];
+        if (activeSource.screenedAt) {
+          messages.push(`北京时间 ${activeSource.screenedAt} 按合同负债选出 ${activeSource.rows.length} 只样本，财务条件仅用于页面筛选。`);
+        }
         if (dataStatus.error) messages.push(`选股/财务更新未完成：${dataStatus.error}。`);
         const quoteStatus = activeSource.quoteStatus;
         if (rows.length && quoteStatus?.type === "loading") messages.push("正在获取最新行情，标记“未更新”的数值尚未更新。");
@@ -2974,7 +3228,7 @@
 
       function setChartHeader(stock) {
         chartTitle.textContent = stock.name || "-";
-        chartCode.textContent = `${marketLabel(stock.market)}${stock.code}`;
+        chartCode.textContent = `${marketLabel(stock.market, stock.code)}${stock.code}`;
         const rowData = stock.rowData || null;
         const latestPrice = numericValue(rowData && rowData["NEWEST_PRICE"]);
         const quoteChange = numericValue(rowData && rowData["CHG"]);
@@ -2991,7 +3245,8 @@
         drawEmptyKlineChart();
       }
 
-      function marketLabel(market) {
+      function marketLabel(market, code) {
+        if (/^920\d{3}$/.test(code)) return "BJ";
         return String(market) === "1" ? "SH" : "SZ";
       }
 
@@ -3071,7 +3326,8 @@
         const summary = chartSummary(visibleRows);
         chartState.rows = visibleRows;
         chartTitle.textContent = data.name || chartState.name || "-";
-        chartCode.textContent = `${marketLabel(data.market)}${data.code || chartState.code}`;
+        const displayCode = data.code || chartState.code;
+        chartCode.textContent = `${marketLabel(data.market, displayCode)}${displayCode}`;
         chartPrice.textContent = formatPrice(summary.close, data.decimal);
         chartChange.textContent = `${formatSignedNumber(summary.change)} ${formatSignedPercent(summary.pctChange)}`;
         setTone(chartPrice, summary.change);

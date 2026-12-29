@@ -1,0 +1,79 @@
+name: 每日预筛合同负债及更新指数和主动 ETF
+
+on:
+  schedule:
+    # GitHub cron 使用 UTC，01:00 对应北京时间 09:00。
+    - cron: '0 1 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pages: write
+
+concurrency:
+  group: update-active-etf
+  cancel-in-progress: false
+
+jobs:
+  update:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - name: 仅按合同负债建立当日样本
+        id: contract
+        continue-on-error: true
+        timeout-minutes: 5
+        shell: bash
+        run: |
+          npm install --ignore-scripts --no-save --package-lock=false playwright-core@1.66.1
+          node scripts/update_contract.cjs | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: 下载并核对沪深 18 份申赎清单
+        id: etf
+        continue-on-error: true
+        run: python3 scripts/update_active_etf.py | tee -a "$GITHUB_STEP_SUMMARY"
+        shell: bash
+
+      - name: 下载并核对中证、国证 9 份成分股名单
+        id: indexes
+        continue-on-error: true
+        shell: bash
+        run: |
+          python3 -m pip install xlrd==2.0.2
+          python3 scripts/update_indexes.py | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: 验证页面和筛选逻辑
+        run: node --test
+
+      - name: 提交更新的预筛结果和名单
+        id: update
+        shell: bash
+        run: |
+          git add -- 'data/*.json'
+          if git diff --cached --quiet; then
+            echo "本次无数据变化。" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit -m "更新合同负债预筛结果、指数成分股和主动 ETF 持仓"
+          git push origin HEAD:main
+          echo "changed=true" >> "$GITHUB_OUTPUT"
+
+      # GITHUB_TOKEN 推送的提交不会自动触发分支模式的 Pages 构建。
+      - name: 发布到 GitHub Pages
+        if: steps.update.outputs.changed == 'true' || github.event_name == 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api --method POST "repos/$GITHUB_REPOSITORY/pages/builds"
+
+      - name: 提示需要补查的数据
+        if: steps.contract.outcome == 'failure' || steps.etf.outcome == 'failure' || steps.indexes.outcome == 'failure'
+        run: |
+          echo "::error::部分数据未能更新，已保留对应的历史数据。请查看失败步骤并按需手动补跑。"
+          exit 1

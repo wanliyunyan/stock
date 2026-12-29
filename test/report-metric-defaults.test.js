@@ -193,6 +193,17 @@ test("contract liability filter requires the current period to rank top two and 
   );
 });
 
+test("grouped and standalone contract columns count each period only once", () => {
+  const periods = ["2026-09-30", "2026-06-30", "2026-03-31", "2025-12-31", "2025-09-30"]
+    .map(date => ({ key: `CONTRACTLIAB{${date}}` }));
+  const row = Object.fromEntries(periods.map(({ key }, i) => [key, [214, 172, 260, 20, 1][i]]));
+  const source = { columns: [{ ...periods[0], children: periods }, ...periods.slice(1)], rows: [row] };
+  const context = createContext(source);
+  const columns = context.recentContractLiabilityValueColumns([...periods, ...periods.slice(1)]);
+  assert.deepEqual(Array.from(columns, c => c.key), periods.map(c => c.key));
+  assert.equal(context.passesContractLiabilityRequirement(row, source), true);
+});
+
 test("contract liability filtering resolves recent columns once per result set", () => {
   const source = reportSource(Array(5).fill("2026三季报"));
   const dates = ["2026-09-30", "2026-06-30", "2026-03-31", "2025-12-31", "2025-09-30"];
@@ -382,4 +393,149 @@ test("report-dated group titles follow the rows selected by disclosure status", 
   assert.match(header, />2026\.6\.30</);
   assert.match(header, />合同负债 2026\.6\.30</);
   assert.doesNotMatch(header, />2026\.9\.30</);
+});
+
+test("morning sample uses contract rules alone across reporting periods and valuations", async () => {
+  const source = reportSource(["2026半年报", "2026三季报", "2026三季报"]);
+  const keys = ["2026-09-30", "2026-06-30", "2026-03-31", "2025-12-31", "2025-09-30"]
+    .map(date => `CONTRACTLIAB{${date}}`);
+  source.columns.push({ key: "SECURITY_CODE" }, { key: "PE_DYNAMIC" }, ...keys.map(key => ({ key })));
+  source.rows.forEach((row, i) => {
+    row.SECURITY_CODE = String(i + 1).padStart(6, "0");
+    row.PE_DYNAMIC = i === 0 ? 100 : 10;
+    keys.forEach((key, j) => { row[key] = j ? 50 : i === 2 ? 25 : 100; });
+  });
+  const context = createContext(source);
+  context.numericFilters[0].minInput.value = "7.5";
+  const requests = [];
+  Object.assign(context, {
+    reportDisclosureSelect: { value: "reported" }, sourceMeta: { sourceUrl: "" },
+    buildLiveQuery: () => "contract", requestEastmoney: async query => {
+      requests.push(query);
+      return { data: { result: source } };
+    }
+  });
+  const sample = await context.buildDailyContract();
+  assert.deepEqual(requests, ["contract"]);
+  assert.deepEqual(Array.from(sample.rows, row => row.SECURITY_CODE), ["000001", "000002"]);
+  assert.ok(!("PE_DYNAMIC" in sample.rows[0]));
+  assert.ok(!("selectedCodes" in sample));
+});
+
+test("daily contract results require today's Shanghai date, the same query and valid data", async () => {
+  const context = createContext();
+  const data = { query: "default", screenedAt: "2026-12-29 09:02:01", contractSample: true };
+  Object.assign(context, {
+    location: { protocol: "https:" }, apiBaseUrl: "default", defaultApiBaseUrl: "default",
+    fetch: async () => ({ ok: true, json: async () => data }), AbortSignal,
+    formatQuoteDateTime: () => "2026-12-29 10:00:00", validContractSource: () => true
+  });
+  assert.equal(await context.readDailyContract("default"), data);
+  assert.equal(await context.readDailyContract("custom"), null);
+  context.validContractSource = () => false;
+  assert.equal(await context.readDailyContract("default"), null);
+  context.validContractSource = () => true;
+  data.screenedAt = "2026-12-28 09:00:00";
+  assert.equal(await context.readDailyContract("default"), null);
+});
+
+test("manual refresh bypasses the scheduled contract result", async () => {
+  const context = createContext();
+  Object.assign(context, {
+    selectedIndex: () => undefined, preferDailyContract: true,
+    readDailyContract: async () => "daily", loadStockMetrics: async source => source, fetchStockBatch: async () => "live",
+    liveRequestId: 0, render() {}, refreshLiveData: () => context.fetchLiveSource("default", [])
+  });
+  assert.equal(await context.fetchLiveSource("default", []), "daily");
+  assert.equal(await context.requestLiveUpdate(), "live");
+});
+
+test("Eastmoney's extra speed column stays hidden", () => {
+  const context = createContext();
+  assert.equal(context.isHiddenColumn({ key: "ZS", title: "涨速" }), true);
+});
+
+const indexSizes = {
+  931052: 100, 931526: 50, 932366: 50, 980092: 100, 932365: 100,
+  932368: 50, 980081: 100, 932315: 50, 931446: 100
+};
+async function loadPool(context, id) {
+  const file = path.join(__dirname, "..", "data", id + ".json");
+  context.stockPools = new Map();
+  context.poolSizes = indexSizes;
+  const pool = await context.readPool(id, { text: () => fs.readFileSync(file, "utf8") });
+  context.stockPools.set(id, pool);
+}
+
+test("all eleven stock pools live in data", () => {
+  const files = fs.readdirSync(path.join(__dirname, "..", "data")).filter(name => name.endsWith(".json"));
+  assert.deepEqual(files.sort(), [...Object.keys(indexSizes), "active-etf", "contract-daily"].map(id => id + ".json").sort());
+  const daily = JSON.parse(fs.readFileSync(path.join(__dirname, "..", "data", "contract-daily.json"), "utf8"));
+  assert.ok(createContext().validContractSource(daily));
+  assert.doesNotMatch(page, /codes:\s*\[\s*"\d{6}"/);
+});
+
+for (const [id, count] of Object.entries(indexSizes)) {
+  test(`index ${id} requests all ${count} members without growth thresholds`, async () => {
+    const context = vm.createContext({ screenMode: { value: id } });
+    const declarations = ["valuationHealthMetricQueryParts",
+      "dividendColumnQueryParts", "intervalChangeDays", "intervalChangeQueryParts"]
+      .map(name => page.match(new RegExp("      const " + name + " = [\\s\\S]*?;"))[0]);
+    vm.runInContext([...declarations, functions].join("\n"), context);
+    await loadPool(context, id);
+    const codes = context.buildLiveQuery().split(";")[0].split(",");
+    assert.equal(codes.length, count);
+    assert.equal(new Set(codes).size, count);
+    assert.ok(codes.every(code => /^\d{6}$/.test(code)));
+    assert.ok(context.indexListUrl(id).includes(id));
+    const supplements = context.buildSupplementalMetricQueries();
+    assert.equal(context.buildLiveQuery(), codes.join(",") + ";");
+    assert.ok(supplements.includes(codes.join(",") + ";合同负债环比增长率;合同负债同比增长率;"));
+    for (const query of supplements) {
+      assert.equal(query.split(";")[0], codes.join(","));
+      assert.doesNotMatch(query, /合同负债[^;]*%/);
+    }
+  });
+}
+
+test("active ETF mode batches the union without dropping stocks or mixing query scopes", async () => {
+  const progress = {};
+  const context = vm.createContext({
+    screenMode: { value: "active-etf" },
+    document: { getElementById: () => progress },
+    sourceMeta: { sourceUrl: "home" }
+  });
+  vm.runInContext(functions, context);
+  await loadPool(context, "active-etf");
+  const { codes } = context.selectedIndex();
+  assert.equal(codes.length, new Set(codes).size);
+  assert.ok(codes.length > 100 && !codes.includes("159900"));
+  assert.ok(codes.every(code => /^\d{6}$/.test(code)));
+  const query = context.buildLiveQuery();
+  context.fetchStockBatch = async (base, metrics, isCurrent, batch) => {
+    assert.ok(batch.codes.length <= 100);
+    assert.equal(base, batch.codes.join(",") + ";");
+    assert.equal(metrics[0], base + "合同负债同比增长率;");
+    return { rows: batch.codes.map(SECURITY_CODE => ({ SECURITY_CODE })),
+      columns: [{ key: "SECURITY_CODE" }], indexCode: batch.id };
+  };
+  const result = await context.fetchLiveSource(query, [query + "合同负债同比增长率;"]);
+  assert.deepEqual(result.rows.map(row => row.SECURITY_CODE), codes);
+  assert.equal(result.rows.at(-1).SERIAL, String(codes.length));
+  assert.equal(result.columns.length, 1);
+  assert.equal(result.total, codes.length);
+  assert.equal(progress.textContent, "");
+});
+
+test("index mode keeps all reporting periods without contract data or an automatic ROE minimum", () => {
+  const source = reportSource(["2026半年报", "2026一季报"]);
+  source.indexCode = "931052";
+  const context = createContext(source);
+  context.reportDisclosureSelect = { value: "all" };
+  context.searchInput = { value: "" };
+  context.localNumericFilters = context.numericFilters;
+  context.compareRows = () => 0;
+  context.setDefaultRoeFilter();
+  assert.equal(context.numericFilters[0].minInput.value, "");
+  assert.equal(context.getFilteredRowsForSource(source).length, 2);
 });

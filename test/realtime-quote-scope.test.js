@@ -11,18 +11,18 @@ test("local filter note tells users to refresh realtime quotes manually", () => 
   assert.match(page, /修改条件后，请手动点击刷新以获取筛选结果的最新行情/);
 });
 
-test("realtime quotes are requested only after filtering the completed source", () => {
+test("the complete pool receives quotes before financial filters run", () => {
   assert.ok(refreshLiveData, "refreshLiveData should remain a named function");
   const source = refreshLiveData[0];
 
-  assert.match(source, /applyData\(markPreviousPriceData\(liveSource\)/);
-  assert.match(source, /getFilteredRowsForSource\(liveSource\)/);
+  assert.doesNotMatch(source, /getFilteredRowsForSource\(liveSource\)/);
+  assert.match(source, /const quoteRows = liveSource.rows/);
   assert.match(source, /loadQuotes\(quoteRows\)/);
   assert.doesNotMatch(source, /const previousQuotes = loadQuotes\(activeSource\)/);
   assert.doesNotMatch(source, /fetchLiveSource\(query, supplementalQueries, isCurrent, loadQuotes\)/);
 });
 
-test("refresh sends only filtered rows to the realtime quote request", async () => {
+test("refresh includes stocks outside the previous price thresholds", async () => {
   assert.ok(refreshLiveData, "refreshLiveData should remain a named function");
   const allRows = [
     { SECURITY_CODE: "000001", MARKET_NUM: "0", selected: false },
@@ -62,6 +62,6 @@ test("refresh sends only filtered rows to the realtime quote request", async () 
 
   await context.runRefresh();
 
-  assert.deepEqual(quoteRequests, [["000002"]]);
+  assert.deepEqual(quoteRequests, [["000001", "000002", "600001"]]);
   assert.equal(context.activeSource.shanghaiIndexReturns.example, 1);
 });
