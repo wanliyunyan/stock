@@ -1,6 +1,6 @@
 # 东方财富条件选股
 
-**[查看最新分红成长名单 · 2026-12-30](research/2026-12-30.md)** · [历史日报](research/README.md) · [分析运行记录](https://github.com/wanliyunyan/stock/actions/workflows/daily-ai.yml) <!-- daily-research -->
+**[查看最新分红成长名单 · 2026-12-30](research/2026-12-30.md)** · [全行业周期判断](research/2026-12-30-industries.md) · [历史日报](research/README.md) · [分析运行记录](https://github.com/wanliyunyan/stock/actions/workflows/daily-ai.yml) <!-- daily-research -->
 
 [查看 AI 选股规则](AI_RULES.md)
 

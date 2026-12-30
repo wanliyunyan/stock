@@ -51,7 +51,7 @@ function report(d) {
   });
   const lines=[
     "# "+d.day+" 分红成长观察名单",
-    "", "[历次日报](README.md) · [全池数据与 AI 核查草稿]("+d.day+".json) · [返回首页](../README.md)", "",
+    "", ...(d.market?["**[查看全部 "+d.market.sectors.length+" 个行业的周期判断与核验]("+d.day+"-industries.md)**",""]:[]), "[历次日报](README.md) · [全池数据与 AI 核查草稿]("+d.day+".json) · [返回首页](../README.md)", "",
     "收盘快照 **"+d.date+"** · 全池去重 **"+d.items.length+"** 只 · AI 逐股分析 **"+d.reviewed+"** 只 · 通过初筛 **"+d.items.filter(r=>r.candidate).length+"** 只 · 入选 **"+rows.length+"** 只", "",
     "财务达标 "+d.items.filter(r=>r.qualified).length+" 只，其中金融股 "+d.items.filter(r=>r.qualified&&r.finance).length+" 只。周期不符合排除 "+d.items.filter(r=>r.qualified&&r.cycle.stage==="不符合").length+" 只，样本不足排除 "+d.items.filter(r=>r.qualified&&r.cycle.stage==="样本不足").length+" 只。通过周期筛选的金融股 "+d.items.filter(r=>r.finance&&r.candidate).length+" 只。","",
     ...(d.market?["**行业范围**　东方财富全 A 股 "+d.market.total+" 家，其中 "+sectors.reduce((n,r)=>n+r.total,0)+" 家可按当前申万二级行业分组。行业报告期 "+d.market.period+"。共 "+sectors.length+" 个行业，"+sectors.filter(r=>r.aiLabel).length+" 个由 Cloudflare Workers AI 判断，"+eligible.length+" 个符合三类信号。",""]:[]),
@@ -97,9 +97,10 @@ function archive(d,root=path.resolve(__dirname,"..")) {
   if(fs.existsSync(path.join(dir,md))) throw Error("当日日报已存在");
   const home=path.join(root,"README.md");
   const original=fs.readFileSync(home,"utf8");
-  const link="**[查看最新分红成长名单 · "+d.day+"](research/"+md+")** · [历史日报](research/README.md) · [分析运行记录](https://github.com/wanliyunyan/stock/actions/workflows/daily-ai.yml)";
+  const link="**[查看最新分红成长名单 · "+d.day+"](research/"+md+")**"+(d.market?" · [全行业周期判断](research/"+d.day+"-industries.md)":"")+" · [历史日报](research/README.md) · [分析运行记录](https://github.com/wanliyunyan/stock/actions/workflows/daily-ai.yml)";
   const anchor="<!-- daily-research -->";
   const updated=original.includes(anchor)?original.replace(/^[^\n]*<!-- daily-research -->[^\n]*/m,link+" "+anchor):original.replace("\n","\n\n"+link+" "+anchor+"\n");
+  if(d.market)fs.writeFileSync(path.join(dir,d.day+"-industries.md"),require("./sector_report.cjs").sectorReport(d));
   fs.writeFileSync(path.join(dir,md),report(d));
   fs.writeFileSync(path.join(dir,d.day+".json"),serialize(d));
   const days=fs.readdirSync(dir).filter(f=>/^\d{4}-\d\d-\d\d\.md$/.test(f)).sort().reverse();

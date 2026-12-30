@@ -130,3 +130,14 @@ test("daily archive keeps both dates, homepage points to latest, duplicates cann
     assert.equal(JSON.parse(fs.readFileSync(path.join(root,"research",day+".json"))).day,day);
   }
 });
+
+test("sector report accounts for all sectors without reclassifying model exclusions",()=>{
+  const {sectorReport,audit}=require("../scripts/sector_report.cjs");
+  const low={industry:"甲",level:20,aiLabel:"X",stage:"不符合",total:10,count:7,
+    changes:[0,1],profits:[5,6],sales:[4,5]};
+  const sectors=[low,{...low,industry:"乙",level:73},{...low,industry:"丙",aiLabel:null,count:2,level:null}];
+  assert.deepEqual(sectors.map(s=>audit(s).group),[1,4,5]);
+  const md=sectorReport({market:{sectors}});
+  assert.equal(md.match(/^\| [甲乙丙] /gm).length,3);
+  assert.equal(low.aiLabel,"X");
+});
