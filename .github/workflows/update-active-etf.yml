@@ -2,9 +2,9 @@ name: 每日预筛合同负债及更新指数和主动 ETF
 
 on:
   schedule:
-    # UTC，对应北京时间 08:53、09:07、09:17。
-    - cron: '53 0 * * *'
-    - cron: '7,17 1 * * *'
+    # UTC，对应北京时间 08:00、08:30、09:00。
+    - cron: '0,30 0 * * *'
+    - cron: '0 1 * * *'
   workflow_dispatch:
 
 permissions:
