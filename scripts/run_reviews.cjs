@@ -58,7 +58,7 @@ async function review(data) {
   }
   data.reviewed=data.items.filter(r=>r.note).length;
   data.neurons=Math.ceil(neurons);
-  data.model=model;
+  data.noteModel=model;
   data.generatedAt=new Date().toISOString();
   if (data.reviewed!==data.items.length) throw Error("AI 未全量返回，保留上次结果 "+data.reviewed+"/"+data.items.length);
   return data;
@@ -66,6 +66,7 @@ async function review(data) {
 
 async function select(data,day) {
   data.day=day;
+  data.model="@cf/openai/gpt-oss-120b";
   const rows=shortlist(data.items);
   data.shortlist=rows.map(r=>r.code);
   data.selected=[];

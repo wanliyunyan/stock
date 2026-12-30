@@ -113,23 +113,31 @@ async function dispatchStockUpdate(scheduledTime, token) {
     return slot + " dispatched " + (run.workflow_run_id || run.id || "");
 }
 
+async function reasonWithGPT(env,input,max_output_tokens) {
+    const result=await env.AI.run("@cf/openai/gpt-oss-120b",{input,reasoning:{effort:"low"},max_output_tokens});
+    const text=result.output?.find(x=>x.type==="message")?.content?.find(x=>x.type==="output_text")?.text
+        ?? result.choices?.[0]?.message?.content ?? result.response;
+    if(typeof text!=='string'||result.choices?.[0]?.finish_reason==='length'||result.status==="incomplete"||!text)return new Response("Incomplete analysis",{status:502});
+    return Response.json({text,neurons:result.usage?.neurons??null,model:"@cf/openai/gpt-oss-120b"},{headers:{"Cache-Control":"no-store"}});
+}
+
 async function industryCycle(request,env) {
     if (request.method!=="POST" || !env.REVIEW_KEY ||
         request.headers.get("Authorization")!=="Bearer "+env.REVIEW_KEY) return new Response("Forbidden",{status:403});
     const rows=await request.json();
-    if(!Array.isArray(rows)||!rows.length||rows.length>1||rows.some(r=>!Array.isArray(r)||r.length!==40||
+    if(!Array.isArray(rows)||!rows.length||rows.length>8||rows.some(r=>!Array.isArray(r)||r.length!==40||
         !/^[\p{L}\p{N} ·*&-]{1,58}$/u.test(r[0])||
         r.slice(1).some((v,i)=>!Number.isFinite(v)&&!(i>=35&&v===null))))return new Response("Invalid panel",{status:400});
-    if(!await env.VISIT_COUNTER.getByName("industry-limit").reserveReview(180))return new Response("Daily limit",{status:429});
+    if(!await env.VISIT_COUNTER.getByName("industry-limit").reserveReview(36))return new Response("Daily limit",{status:429});
+    const bands=new Set(rows.map(r=>r[1]<=40?"A、B、X":r[1]<=60?"C、X":"X"));
     const content=[
         "你是行业研究员，逐行独立判断申万二级行业的盈利周期。近10年同期净利率中位数与近8期累计财报同比序列均按从旧到新排列。利润、现金流同比用上年绝对值作分母，注意低基数。毛利率和净利率变动单位为百分点，其余为百分比。?缺失。",
         "仅从每行允许标签中选择。A低位开始回升，B低位逐渐企稳，C中位持续改善，X其他。要综合最近数期盈利、营收、现金流、库存、资本开支。金融业不依赖库存。A要有明确回升，B有止跌企稳证据，C有持续改善。仍下滑、单期反弹缺乏印证、高位、疑似长期衰退、证据不足判X。不能虚构外部信息。",
         ...rows.map((r,i)=>[i+1,r[0],"最新净利率同比变动"+r[19]+"个百分点，最新收入同比"+r[27]+"%，最新利润同比"+r[35]+"%","位置"+r[1]+"%","允许"+(r[1]<=40?"A/B/X":r[1]<=60?"C/X":"X"),"净利率"+r.slice(2,12),"净利率同比变化"+r.slice(12,20),"营收同比"+r.slice(20,28),"利润同比"+r.slice(28,36),"毛利率变动/库存/资本开支/经营现金流同比"+r.slice(36).map(v=>v??"?")].join(" ")),
-        "根据该行业数据作出判断。最新盈利仍明显下滑不能选企稳。仅输出一个分类字母A、B、C或X，不能输出其他文字。"
+        "每个行业独立判断，净利率和利润同比仍明显下滑不能选企稳。回升需最新净利率同比变动和利润同比均为正，持续改善需这两项连续两期为正。企稳要求最新净利率同比变化至少-0.5个百分点且较前期下降不超过0.2个百分点，利润同比不低于-5%。给每个判断选最重要的两项证据代号：L位置 M净利率变化 R营收 P利润 G毛利率 I库存 K资本开支 F经营现金流。逐行输出 编号|字母|两个证据代号 如 1|A|MP ，不加说明，编号从1开始。",
+        bands.size===1?"本批行业仅可使用标签 "+[...bands][0]+"，其他标签全部禁止。":"每行只可从该行所列允许标签中选择。"
     ].join("\n");
-    const result=await env.AI.run("@cf/zai-org/glm-4.7-flash",{messages:[{role:"user",content}],
-        max_tokens:32,temperature:0,chat_template_kwargs:{enable_thinking:false}});
-    return Response.json({text:result.choices?.[0]?.message?.content??result.response,neurons:result.usage?.neurons??null});
+    return reasonWithGPT(env,content,1600);
 }
 
 async function reviewBatch(request, env, select = false) {
@@ -162,11 +170,11 @@ async function reviewBatch(request, env, select = false) {
         instructions[3].replaceAll("|",","), lines,
         "以上是候选数据。现在仅输出你选中的六位股票代码，每行单独一个。不要重复表格、名称或原始数据。符合条件的全部列出。没有符合研究目标的只输出 NONE。"
     ].join("\n") : instructions.join("\n");
+    if(select)return reasonWithGPT(env,prompt+"\n仅输出六位代码，每行一个，或 NONE。",2500);
     const result = await env.AI.run("@cf/zai-org/glm-4.7-flash", {
-        messages:[...(select ? [{role:"system",content:"你是选股分类器，只能返回六位股票代码列表，用换行分隔，或 NONE。禁止输出股票名、行业、表格、指标或原始数据。"}] : []),{role:"user",content:prompt}], max_tokens:select ? 1500 : 920, temperature:0.35,
+        messages:[{role:"user",content:prompt}],max_tokens:920,temperature:0.35,
         chat_template_kwargs:{enable_thinking:false}
     });
-    if (select && result.choices?.[0]?.finish_reason === 'length') return new Response('Incomplete selection', {status:502});
     const text = result.choices?.[0]?.message?.content ?? result.response;
     if (typeof text !== "string") return new Response("Empty AI output", {status:502});
     return Response.json({text,neurons:result.usage?.neurons ?? null}, {headers:{"Cache-Control":"no-store"}});

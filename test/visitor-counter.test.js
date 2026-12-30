@@ -128,3 +128,20 @@ test("visit endpoint reports a configuration error when the Durable Object bindi
     error: "Visit counter is not configured"
   });
 });
+
+test("GPT-OSS classifies sectors and selects stocks, without leaking non-message output",async ()=>{
+  const {worker}=loadWorker();
+  const env={REVIEW_KEY:"local",VISIT_COUNTER:{getByName:()=>({reserveReview:async()=>true})},
+    AI:{run:async(model,options)=>{
+      assert.equal(model,"@cf/openai/gpt-oss-120b");
+      assert.ok(options.input);
+      return {output:[{type:"other"},{type:"message",content:[{type:"output_text",text:"test-result"}]}]};
+    }}};
+  for(const [route,row] of [["industry-cycle",["电力",...Array(39).fill(1)]],
+    ["dividend-selection",["600000","银行",...Array(24).fill(1)]]]){
+    const url="https://local/internal/"+route;
+    assert.equal((await worker.fetch(new Request(url),env)).status,403);
+    const res=await worker.fetch(new Request(url,{method:"POST",headers:{Authorization:"Bearer local"},body:JSON.stringify([row])}),env);
+    assert.equal((await res.json()).text,"test-result");
+  }
+});

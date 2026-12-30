@@ -55,10 +55,37 @@ function accept(s,label){
   return latest>0 && profit>0 && (label!=="C" || (previous>0 && s.profits.at(-2)>0));
 }
 function parseCycle(text,batch){
-  const label=text.trim();
-  if(!/^[ABCX]$/.test(label)||batch.length!==1)throw Error("行业分类回复无效");
-  const s=batch[0];
-  return [{...s,aiLabel:label,stage:accept(s,label)?allowed["ABC".indexOf(label)]:"不符合"}];
+  const answers=new Map();
+  for(const line of text.trim().split("\n")){
+    const m=line.replace(/\s/g,"").match(/^(\d+)\|([ABCX])\|([LMRPGIKF]{2})$/);
+    if(!m||!batch[+m[1]-1]||answers.has(+m[1]))throw Error("行业分类回复无效");
+    answers.set(+m[1],m);
+  }
+  if(answers.size!==batch.length)throw Error("行业分类不完整");
+  return batch.map((s,i)=>{
+    const [,,label,evidence]=answers.get(i+1);
+    return {...s,aiLabel:label,evidence,stage:accept(s,label)?allowed["ABC".indexOf(label)]:"不符合"};
+  });
+}
+async function retryConflicts(sectors,call=infer){
+  let neurons=0;
+  for(const keys of ["AB","C",""]){
+    const queue=sectors.filter(s=>s.stage==="不符合" && s.aiLabel && s.aiLabel!=="X" &&
+      (s.level<=40?"AB":s.level<=60?"C":"")===keys);
+    while(queue.length){
+      const rows=queue.splice(0,8);
+      const inputs=rows.map(s=>({...s,stage:"待判断"}));
+      try{
+        const result=await call(inputs);
+        neurons+=result.neurons??80;
+        const revised=parseCycle(result.text,inputs);
+        revised.forEach((s,i)=>Object.assign(rows[i],s,{initialLabel:rows[i].aiLabel}));
+      }catch{
+        console.warn("冲突复核失败，保留排除记录");
+      }
+    }
+  }
+  return Math.ceil(neurons);
 }
 async function infer(batch){
   const data=batch.map(s=>[s.industry,s.level,...s.series,...s.changes,...s.sales,...s.profits,s.gross,s.inventory,s.capex,s.cashFlow]);
@@ -74,20 +101,21 @@ async function analyze(panel,call=infer){
   let neurons=0;
   async function loop(){
     while(queue.length){
-      const batch=queue.splice(0,1);
+      const batch=queue.splice(0,8);
       for(let n=0;n<3;n++){
         try{
           const result=await call(batch);
           neurons+=result.neurons??80;
           const classified=parseCycle(result.text,batch);
           classified.forEach((r,i)=>Object.assign(batch[i],r));
-          if(queue.length%10===0)console.log("Cloudflare 行业分析剩余",queue.length);
+          if(queue.length%16===10||!queue.length)console.log("Cloudflare 行业分析剩余",queue.length);
           break;
         }catch(e){if(n===2)throw e;console.warn(e.message.slice(0,80));}
       }
     }
   }
-  await Promise.all([loop(),loop(),loop(),loop()]);
+  await Promise.all([loop(),loop()]);
+  neurons+=await retryConflicts(market.sectors,call);
   return {...market,neurons:Math.ceil(neurons)};
 }
-module.exports={allowed,prepare,accept,parseCycle,analyze,infer,median,download};
+module.exports={retryConflicts,allowed,prepare,accept,parseCycle,analyze,infer,median,download};

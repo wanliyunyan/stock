@@ -118,7 +118,7 @@ function marketPeriod(date) {
 
 function applyMarket(data,panel,market){
   compare(data.items,market,data.year);
-  data.market={period:panel.period,total:panel.rows.length,counts:panel.counts,sectors:market.sectors,neurons:market.neurons};
+  data.market={model:"@cf/openai/gpt-oss-120b",period:panel.period,total:panel.rows.length,counts:panel.counts,sectors:market.sectors,neurons:market.neurons};
   return data;
 }
 

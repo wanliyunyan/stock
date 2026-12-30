@@ -45,13 +45,16 @@ test("screenshot boundaries, declining financials and missing financial gross ma
 test("only three coherent Cloudflare labels can qualify and rejected sectors never get promoted",()=>{
   const {parseCycle,accept}=require("../scripts/industry_cycle.cjs");
   const low={stage:"待判断",level:20,changes:[-1,0.3],profits:[-4,3]};
-  assert.equal(parseCycle("A",[low])[0].stage,"低位开始回升");
-  assert.equal(parseCycle("B",[low])[0].stage,"低位逐渐企稳");
-  assert.equal(parseCycle("X",[low])[0].stage,"不符合");
+  assert.equal(parseCycle("1|A|MP",[low])[0].stage,"低位开始回升");
+  assert.equal(parseCycle("1|B|MP",[low])[0].stage,"低位逐渐企稳");
+  assert.equal(parseCycle("1|X|MP",[low])[0].stage,"不符合");
   assert.equal(accept({...low,level:52,changes:[1,2],profits:[2,3]},"C"),true);
   assert.equal(accept({...low,level:90},"A"),false);
   assert.equal(accept({...low,changes:[-1,-2]},"B"),false);
   assert.equal(accept({...low,stage:"样本不足"},"B"),false);
+  assert.throws(()=>parseCycle("1|A|MP",[low,low]));
+  assert.throws(()=>parseCycle("1|A|MP\n1|B|RF",[low,low]));
+  assert.equal(parseCycle("2|X|RP\n1|B|MG",[low,low])[0].evidence,"MG");
   assert.throws(()=>parseCycle("观察",[low]));
 });
 
@@ -140,4 +143,16 @@ test("sector report accounts for all sectors without reclassifying model exclusi
   const md=sectorReport({market:{sectors}});
   assert.equal(md.match(/^\| [甲乙丙] /gm).length,3);
   assert.equal(low.aiLabel,"X");
+});
+
+test("only invalid positive labels get a second AI pass, never an X",async()=>{
+  const base={level:20,changes:[1,2],profits:[1,2],stage:"不符合"};
+  const rows=[{...base,aiLabel:"C"},{...base,aiLabel:"X"}];
+  await require("../scripts/industry_cycle.cjs").retryConflicts(rows,async batch=>{
+    assert.equal(batch.length,1);
+    return {text:"1|A|MP",neurons:5};
+  });
+  assert.equal(rows[0].initialLabel,"C");
+  assert.equal(rows[0].stage,"低位开始回升");
+  assert.equal(rows[1].aiLabel,"X");
 });
