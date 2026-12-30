@@ -1,0 +1,53 @@
+name: 午休和收盘全量股票池快照
+
+on:
+  schedule:
+    # UTC，对应北京时间周一至周五 11:30、15:00。
+    - cron: '30 3 * * 1-5'
+    - cron: '0 7 * * 1-5'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pages: write
+
+concurrency:
+  group: market-snapshots
+  cancel-in-progress: false
+
+jobs:
+  snapshots:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - name: 测试页面和快照规则
+        run: node --test
+      - name: 安装浏览器驱动
+        run: npm install --ignore-scripts --no-save --package-lock=false playwright-core@1.66.1
+      - name: 获取各池全部股票的财务指标和行情
+        id: collect
+        continue-on-error: true
+        shell: bash
+        env:
+          EXPECTED_SESSION: ${{ github.event.schedule == '30 3 * * 1-5' && 'noon' || github.event.schedule == '0 7 * * 1-5' && 'close' || '' }}
+        run: node scripts/update_snapshots.cjs | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: 提交校验通过的快照并发布
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if ! compgen -G 'snapshots/*/*.json' >/dev/null; then exit 0; fi
+          git add -- 'snapshots/*/*.json'
+          if git diff --cached --quiet; then exit 0; fi
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit -m "更新休市股票池行情和财务快照"
+          git push origin HEAD:main
+          gh api --method POST "repos/$GITHUB_REPOSITORY/pages/builds"
+      - name: 报告快照缺失
+        if: steps.collect.outcome == 'failure'
+        run: exit 1

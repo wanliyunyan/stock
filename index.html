@@ -1481,6 +1481,7 @@
       let liveInFlight = false;
       let livePending = false;
       let preferDailyContract = true;
+      let snapshotRetryAt = 0;
       let lastDefaultRoeValue = null;
       let searchQueue = Promise.resolve();
       let lastSearchRequestAt = 0;
@@ -1501,7 +1502,12 @@
         rows: []
       };
 
-      // 定时任务只按合同负债选样，不运行页面财务筛选或行情查询。
+      if (location.protocol === "file:" && window.generateMarketSnapshots === true) {
+        window.snapshotPools = ["contract", ...Object.keys(poolSizes)];
+        window.buildMarketSnapshot = buildMarketSnapshot;
+        return;
+      }
+      // 早间定时任务只按合同负债选样，不运行页面财务筛选或行情查询。
       if (location.protocol === "file:" && window.generateDailyContract === true) {
         window.dailyContractResult = buildDailyContract();
         return;
@@ -1520,6 +1526,23 @@
         ...localNumericFilters.flatMap(filter => [filter.minInput, filter.maxInput])];
       const savedFilters = new Map();
       let currentMode = screenMode.value;
+      if (location.protocol !== "file:" && apiBaseUrl === defaultApiBaseUrl) {
+        let lastWindow = marketWindow();
+        const checkWindow = async () => {
+          if (document.hidden) return;
+          const current = marketWindow();
+          if (lastWindow !== current) {
+            lastWindow = current;
+            requestLiveUpdate(true);
+          } else if (current && !liveInFlight && snapshotRetryAt && Date.now() >= snapshotRetryAt) {
+            const id = liveRequestId;
+            const snapshot = await readMarketSnapshot(buildLiveQuery());
+            if (id === liveRequestId && snapshot) applyData(snapshot, { type: "live", error: "" });
+          }
+        };
+        window.setInterval(checkWindow, 15000);
+        document.addEventListener("visibilitychange", checkWindow);
+      }
       screenMode.addEventListener("change", () => {
         savedFilters.set(currentMode, localInputs.map(input => input.value));
         currentMode = screenMode.value;
@@ -1546,7 +1569,7 @@
           input.value = saved ? saved[i] : input === reportDisclosureSelect ? "all" : input.defaultValue;
         });
         applyData(emptySource, { type: "loading", error: "" });
-        requestLiveUpdate(currentMode === "contract");
+        requestLiveUpdate(true);
       });
 
       searchInput.addEventListener("input", render);
@@ -2525,6 +2548,7 @@
       }
 
       function requestLiveUpdate(useDaily = false) {
+        snapshotRetryAt = 0;
         preferDailyContract = useDaily;
         ++liveRequestId;
         dataStatus = { type: "loading", error: "" };
@@ -2547,6 +2571,12 @@
         };
         applyData(markPreviousPriceData(activeSource), { type: "loading", error: "" });
         try {
+          const snapshot = preferDailyContract && await readMarketSnapshot(query);
+          if (!isCurrent()) return;
+          if (snapshot) {
+            applyData(snapshot, { type: "live", error: "" });
+            return;
+          }
           const liveSource = await fetchLiveSource(query, supplementalQueries, isCurrent);
           if (!isCurrent()) return;
           // 整个股票池先更新行情，避免用旧估值提前排除股票。
@@ -2611,6 +2641,116 @@
         const codes = source.rows.map(row => row.SECURITY_CODE);
         return codes.every(code => /^\d{6}$/.test(code)) && new Set(codes).size === codes.length &&
           contractSampleRows(source).length === codes.length;
+      }
+
+      // 返回北京时间对应的快照目录和交易日。空字符串表示动态查询。
+      function marketWindow(now = Date.now()) {
+        const date = new Date(now + 8 * 3600000);
+        const minutes = date.getUTCHours() * 60 + date.getUTCMinutes();
+        if (date.getUTCDay() % 6 !== 0 && minutes >= 555) {
+          if (minutes < 690 || (minutes >= 780 && minutes < 900)) return "";
+          if (minutes < 780) return "noon/" + date.toISOString().slice(0, 10);
+        } else {
+          do { date.setUTCDate(date.getUTCDate() - 1); } while (date.getUTCDay() % 6 === 0);
+        }
+        return "close/" + date.toISOString().slice(0, 10);
+      }
+
+      function validMarketSnapshot(data, slot, query, index) {
+        if (!slot || data?.version !== 1 || data.query !== query || data.refreshError ||
+            data.session + "/" + data.snapshotAt?.slice(0, 10) !== slot ||
+            !Array.isArray(data.columns) || !data.columns.length || !Array.isArray(data.rows) ||
+            !data.rows.length || data.quoteStatus?.total !== data.rows.length) return false;
+        const priced = data.rows.filter(row => isUsableQuoteValue(row.NEWEST_PRICE)).length;
+        if (!priced || priced !== data.quoteStatus.updatedCount ||
+            data.quoteStatus.type !== (priced === data.rows.length ? "live" : "partial")) return false;
+        const codes = new Set(data.rows.map(row => row.SECURITY_CODE));
+        if (codes.size !== data.rows.length || !data.rows.every(row =>
+          /^\d{6}$/.test(row.SECURITY_CODE) &&
+          (isUsableQuoteValue(row.NEWEST_PRICE) || (row.NEWEST_PRICE === "-" && row.stalePriceKeys?.includes("NEWEST_PRICE"))) &&
+          Number.isFinite(row.realtimeUpdatedAt) && marketWindow(row.realtimeUpdatedAt * 1000) === slot)) return false;
+        return index ? data.indexCode === index.id && index.codes.length === codes.size &&
+          index.codes.every(code => codes.has(code)) : data.contractSample && !data.indexCode && validContractSource(data);
+      }
+
+      async function readMarketSnapshot(query) {
+        const slot = marketWindow();
+        if (!slot || location.protocol === "file:" || apiBaseUrl !== defaultApiBaseUrl) return null;
+        const index = selectedIndex();
+        const [session, date] = slot.split("/");
+        snapshotRetryAt = Date.now() + 120000;
+        try {
+          const url = `snapshots/${session}/${index?.id || "contract"}.json?date=${date}`;
+          const response = await fetch(url, { cache: "no-store", signal: AbortSignal.timeout(12000) });
+          if (!response.ok) return null;
+          const data = await response.json();
+          if (slot === marketWindow() && validMarketSnapshot(data, slot, query, index)) {
+            snapshotRetryAt = 0;
+            return data;
+          }
+        } catch (error) {
+          console.warn("休市快照不可用", error);
+        }
+        return null;
+      }
+
+      async function buildMarketSnapshot({ id, pool, session }) {
+        const today = formatQuoteDateTime(Date.now() / 1000).slice(0, 10);
+        const slot = session + "/" + today;
+        if (id !== "contract") {
+          const index = await readPool(id, { text: () => JSON.stringify(pool) });
+          stockPools.set(id, index);
+          if (!screenMode.querySelector(`option[value="${id}"]`)) screenMode.add(new Option(id, id));
+        }
+        screenMode.value = id;
+        const query = buildLiveQuery();
+        const supplements = buildSupplementalMetricQueries();
+        const source = id === "contract"
+          ? await loadStockMetrics(pool?.query === query && pool.screenedAt?.startsWith(today) && validContractSource(pool)
+            ? pool : await buildDailyContract(), supplements, () => true)
+          : await fetchLiveSource(query, supplements);
+        if (source.refreshError) throw source.refreshError;
+        // 复用条件选股接口，按代码补齐行情，不依赖单独的 push2 接口。
+        const quotes = [];
+        const unpriced = new Map();
+        for (let i = 0; i < source.rows.length; i += 100) {
+          const codes = source.rows.slice(i, i + 100).map(row => row.SECURITY_CODE);
+          const q = buildEastmoneyQuery([codes.join(","), "最新价", "市盈率(动)", "市净率", "总市值", "涨跌幅", "涨跌额"]);
+          const batch = normalizeEastmoneyResponse(await requestEastmoney(q), q);
+          const received = new Set(batch.rows.map(row => row.SECURITY_CODE));
+          if (batch.rows.length !== codes.length || codes.some(code => !received.has(code))) {
+            throw new Error("行情返回的股票与名单不一致");
+          }
+          const time = Date.parse(batch.quoteTime.replace(" ", "T") + "+08:00");
+          if (!Number.isFinite(time) || marketWindow(time) !== slot || !batch.quoteTime.startsWith(today)) {
+            throw new Error("行情时间不在当前休市时段：" + batch.quoteTime);
+          }
+          for (const row of batch.rows) {
+            if (row.NEWEST_PRICE === "-") unpriced.set(row.SECURITY_CODE, time / 1000);
+            quotes.push({ code: row.SECURITY_CODE, market: marketCodeForRow(row), updatedAt: time / 1000,
+              newestPrice: row.NEWEST_PRICE, peDynamic: row.PE_DYNAMIC, pb: row.PB,
+              totalMarketValue: numericValue(row["TOAL_MARKET_VALUE<140>"]), change: row.CHG, pctChange: row.PCHG });
+          }
+        }
+        const data = mergeRealtimeQuoteData(source, { rows: quotes });
+        // 东财明确返回缺价时保留该证券，不把上一笔价格标成当前价格。
+        for (const row of data.rows) {
+          if (!unpriced.has(row.SECURITY_CODE)) continue;
+          row.realtimeUpdatedAt = unpriced.get(row.SECURITY_CODE);
+          row.priceDataTime = formatQuoteDateTime(row.realtimeUpdatedAt);
+          for (const key of [...realtimeQuoteKeys, "CHG", "PCHG"]) row[key] = "-";
+        }
+        data.shanghaiIndexReturns = await loadShanghaiIndexReturns(data);
+        data.version = 1;
+        data.session = session;
+        data.snapshotAt = formatQuoteDateTime(Date.now() / 1000);
+        if (marketWindow() !== slot || !validMarketSnapshot(data, slot, query, selectedIndex())) {
+          throw new Error(`快照校验失败，行情 ${data.quoteStatus.updatedCount}/${data.rows.length}`);
+        }
+        delete data.traceInfo;
+        delete data.rawMeta;
+        delete data.conditions;
+        return data;
       }
 
       async function readDailyContract(query) {
@@ -3109,6 +3249,9 @@
         const notice = document.getElementById("dataNotice");
         const previousQuery = activeSource.query && activeSource.query !== buildLiveQuery();
         const messages = [];
+        if (activeSource.snapshotAt) {
+          messages.push(`北京时间 ${activeSource.snapshotAt} 生成的${activeSource.session === "noon" ? "午盘" : "收盘"}静态快照。点击“刷新”可实时查询。`);
+        }
         if (activeSource.screenedAt) {
           messages.push(`北京时间 ${activeSource.screenedAt} 按合同负债选出 ${activeSource.rows.length} 只样本，财务条件仅用于页面筛选。`);
         }

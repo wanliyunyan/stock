@@ -48,6 +48,7 @@ test("refresh includes stocks outside the previous price thresholds", async () =
   const quoteRequests = [];
   const context = {
     liveInFlight: false,
+    preferDailyContract: false,
     livePending: false,
     liveRequestId: 0,
     activeSource: { query: "old", rows: [] },
