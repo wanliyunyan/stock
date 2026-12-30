@@ -118,34 +118,35 @@ async function reviewBatch(request, env, select = false) {
         return new Response("Forbidden", {status:403});
     }
     const records = await request.json();
-    if (!Array.isArray(records) || !records.length || records.length > (select ? 32 : 20) ||
-        records.some(r => !Array.isArray(r) || r.length !== 25 || !/^\d{6}$/.test(r[0]) ||
+    if (!Array.isArray(records) || !records.length || records.length > (select ? 128 : 20) ||
+        records.some(r => !Array.isArray(r) || r.length !== 26 || !/^\d{6}$/.test(r[0]) ||
             !/^[\p{L}\p{N} ·*&-]{1,58}$/u.test(r[1]) ||
             r.slice(2).some(x => x !== null && !Number.isFinite(x)))) {
         return new Response("Invalid review batch", {status:400});
     }
     const lines = records.map(r => r.map(x => x ?? "?").join(",")).join("\n");
-    if (new TextEncoder().encode(lines).length > 6600) return new Response("Batch too large", {status:413});
-    if (!await env.VISIT_COUNTER.getByName(select ? "selection-limit" : "review-limit").reserveReview(select ? 3 : 100)) {
+    if (new TextEncoder().encode(lines).length > (select ? 40000 : 6600)) return new Response("Batch too large", {status:413});
+    if (!await env.VISIT_COUNTER.getByName(select ? "selection-limit" : "review-limit").reserveReview(select ? 24 : 100)) {
         return new Response("Daily limit", {status:429});
     }
     const instructions = [
         "逐行给长期分红成长研究者提出一个值得读年报核实的问题。每行只输出六位代码|一个具体的中文问句，严格按输入顺序。每句限28字，不写数字、标题或买卖建议。核实现金流能否覆盖分红，禁止反向表述。避免根据行业猜测具体产品，避免重复套话。例如：油轮运价回落后，自由现金流还能覆盖分红吗？",
         "依据三年支付率、增长与现金覆盖判断持续性；关注利润下降、高派息、周期和估值陷阱。银行保险不用净现比和负债率，提示核查资本或资产质量。",
         "行业增速只代表池内同业近期景气，营收排名不代表市场份额，估值低分位不等于低估。不能推断未来增长或虚构数据。不要在问题中断言数据变化，改用条件句。?为缺失。",
-        "顺序：代码|行业及公司名|股息率%|连续三个年度支付率%（三列从旧到新）|两年营收复合增速%|两年归母利润复合增速%|最新营收同比%|最新归母同比%|净现比|资产负债率%|动态PE|PB|PE历史分位|PB历史分位|池内同业营收增速中位数%|池内营收名次|同行样本数|金融股标记|ROE%|毛利率%|净利率%|周期信号(0缺失,1高位,2走弱,3观察,4低位回升)|行业净利率五年区间位置%",
+        "顺序：代码|行业及公司名|股息率%|连续三个年度支付率%（三列从旧到新）|两年营收复合增速%|两年归母利润复合增速%|最新营收同比%|最新归母同比%|净现比|资产负债率%|动态PE|PB|PE历史分位|PB历史分位|池内同业营收增速中位数%|池内营收名次|同行样本数|金融股标记|累计ROE%|对应财报ROE下限%(一季2.5,半年5,三季7.5,年报10)|毛利率%|净利率%|周期信号(0缺失,1高位,2走弱,3观察,4低位回升)|行业净利率五年区间位置%",
         lines,
         "数据结束。只输出" + records.length + "行，每行格式为：股票代码|针对该企业分红可持续性的研究问题？不要复述数据。禁止假定所有企业都高派息。"
     ];
     const prompt = select ? [
-        "仅列值得长期跟踪的分红成长股，数量不限，每行业最多两只，宁缺毋滥。优先行业低位回升，谨防周期顶部和利润虚高造成的低PE。短期下滑和复合增长为负均可接受。综合行业前景、同行营收地位、分红持续性、长期成长、财务和估值，金融股可入选，不因缺少毛利率扣分。只输出入选的六位代码，每行一个，优先级从高到低，不要备选、解释或序号。无合适公司时仅输出 NONE。?表示缺失。",
+        "仅列值得长期跟踪的分红成长股，不限制总数和每个行业的数量，宁缺毋滥。优先行业低位回升，谨防周期顶部和利润虚高造成的低PE。短期下滑和复合增长为负均可接受。按对应财报门槛比较ROE，综合行业前景、同行营收地位、分红持续性、长期成长、财务和估值，金融股可入选，不因缺少毛利率扣分。只输出入选的六位代码，每行一个，优先级从高到低，不要备选、解释或序号。无合适公司时仅输出 NONE。?表示缺失。",
         instructions[3].replaceAll("|",","), lines,
-        "以上是候选数据。现在仅输出你选中的六位股票代码，每行单独一个。不要重复表格、名称或原始数据。不要列全体。没有符合研究目标的只输出 NONE。"
+        "以上是候选数据。现在仅输出你选中的六位股票代码，每行单独一个。不要重复表格、名称或原始数据。符合条件的全部列出。没有符合研究目标的只输出 NONE。"
     ].join("\n") : instructions.join("\n");
     const result = await env.AI.run("@cf/zai-org/glm-4.7-flash", {
-        messages:[{role:"user",content:prompt}], max_tokens:920, temperature:0.35,
+        messages:[...(select ? [{role:"system",content:"你是选股分类器，只能返回六位股票代码列表，用换行分隔，或 NONE。禁止输出股票名、行业、表格、指标或原始数据。"}] : []),{role:"user",content:prompt}], max_tokens:select ? 1500 : 920, temperature:0.35,
         chat_template_kwargs:{enable_thinking:false}
     });
+    if (select && result.choices?.[0]?.finish_reason === 'length') return new Response('Incomplete selection', {status:502});
     const text = result.choices?.[0]?.message?.content ?? result.response;
     if (typeof text !== "string") return new Response("Empty AI output", {status:502});
     return Response.json({text,neurons:result.usage?.neurons ?? null}, {headers:{"Cache-Control":"no-store"}});

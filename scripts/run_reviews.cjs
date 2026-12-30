@@ -7,7 +7,7 @@ const model="@cf/zai-org/glm-4.7-flash";
 function compact(r) {
   return [r.code,r.industry+'·'+r.name,r.yieldPct,...r.payout,r.salesGrowth,r.profitGrowth,r.salesYoY,r.profitYoY,
     r.cash==null?null:+r.cash.toFixed(3),r.finance?null:r.debt,r.pe,r.pb,r.peRank,r.pbRank,r.industryGrowth,r.rank,r.count,+r.finance,
-    r.roe,r.gross,r.net,["样本不足","高位风险","走弱","观察","低位回升"].indexOf(r.cycle.stage),r.cycle.level??null];
+    r.roe,r.roeMin??null,r.gross,r.net,["样本不足","高位风险","走弱","观察","低位回升"].indexOf(r.cycle.stage),r.cycle.level??null];
 }
 
 function parse(text,batch) {
@@ -69,7 +69,16 @@ async function select(data,day) {
   const rows=shortlist(data.items);
   data.shortlist=rows.map(r=>r.code);
   data.selected=[];
-  if(!rows.length) return data;
+  for(let start=0;start<rows.length;start+=128) {
+    const batch=rows.slice(start,start+128);
+    const result=await selectBatch(batch);
+    data.selected.push(...result.codes);
+    data.neurons+=result.neurons;
+  }
+  return data;
+}
+
+async function selectBatch(rows) {
   for(let attempt=1;attempt<=3;attempt++) {
     try {
       const res=await fetch("https://stock.88527712pan.workers.dev/internal/dividend-selection",{
@@ -77,9 +86,7 @@ async function select(data,day) {
         body:JSON.stringify(rows.map(compact)),signal:AbortSignal.timeout(85000),redirect:"error"});
       if(!res.ok) throw Error("AI selection HTTP "+res.status);
       const result=await res.json();
-      data.selected=picks(result.text,rows);
-      data.neurons+=Math.ceil(result.neurons??80);
-      return data;
+      return {codes:picks(result.text,rows),neurons:Math.ceil(result.neurons??80)};
     } catch(e) {
       if(attempt===3) throw e;
     }

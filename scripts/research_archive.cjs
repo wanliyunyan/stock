@@ -5,25 +5,16 @@ function score(r) {
   const unit = x => Math.min(1,Math.max(0,x || 0));
   const dividend=15*unit(r.yieldPct/5)+10*r.payout.filter(n=>n>0).length/3;
   const cycle={"低位回升":30,"观察":12,"走弱":0}[r.cycle.stage]??0;
-  const quality=10*unit(r.roe/15)+10*unit(r.net/20);
+  const quality=10*unit(r.roe/(2*r.roeMin))+10*unit(r.net/20);
   const value=10*unit(1-(r.pbRank??100)/100)+5*unit(1-(r.peRank??100)/100);
   const position=r.rank?10*unit(1-(r.rank-1)/r.count):0;
   return Math.round(dividend+cycle+quality+value+position);
 }
 
-function diversify(rows, cap, size) {
-  const counts = new Map();
-  return rows.filter(r=>{
-    const n=counts.get(r.industry)||0;
-    counts.set(r.industry,n+1);
-    return n<cap;
-  }).slice(0,size);
-}
-
 function shortlist(items) {
   const rows=items.filter(r=>r.candidate);
   for(const r of rows) r.score=score(r);
-  return diversify(rows.sort((a,b)=>b.score-a.score || a.code.localeCompare(b.code)),4,32);
+  return rows.sort((a,b)=>b.score-a.score || a.code.localeCompare(b.code));
 }
 
 function picks(text, rows) {
@@ -31,8 +22,7 @@ function picks(text, rows) {
   if(text.trim()==="NONE") return [];
   const codes=text.trim().split(/[\s,，、]+/);
   if(codes.some(code=>!lookup.has(code))) throw Error("AI 返回了无效代码或格式");
-  const ordered=[...new Set(codes)].map(code=>lookup.get(code));
-  return diversify(ordered,2,rows.length).map(r=>r.code);
+  return [...new Set(codes)];
 }
 
 function risk(r) {
@@ -58,7 +48,7 @@ function report(d) {
     ...(d.date===d.day?[]:["> 本期沿用最近可用收盘快照，请核对行情日期。",""]),
     ...(!rows.length?["**本期暂无入选公司。**",""]:[]),
     "**本期结论**　入选公司中有 "+rows.filter(r=>r.value).length+" 家满足估值双低。分红成长条件本身不能证明股价低估。","",
-    "按 AI 研究优先级排列，每行业最多两只。分红和增长都可能变化，请对照公司公告核实。", "",
+    "按 AI 各批次返回顺序展示，行业和入选数量不限。分红和增长都可能变化，请对照公司公告核实。", "",
     "| 序 | 股票 | 行业 | 股息率 | 行业周期信号 | 净利率 | 动态 PE | PB | 估值双低 |",
     "|---:|---|---|---:|---:|---:|---:|---:|---|",
     ...rows.map((r,i)=>"| "+[i+1,r.name+" "+r.code,r.industry,pct(r.yieldPct),r.cycle.stage,pct(r.net),r.pe,r.pb??"—",r.value?"符合":"未确认"].join(" | ")+" |"),
@@ -68,13 +58,13 @@ function report(d) {
     "### "+(i+1)+". "+r.name+" · "+r.code,"",
     "- **行业周期**　"+r.cycle.stage+"。池内 "+r.cycle.count+" 家同行近五年同期净利率中位数依次为 "+r.cycle.series.map(pct).join("、")+"，最新处于五年区间的 "+pct(r.cycle.level)+"。最近三期净利率同比变动中位数为 "+r.cycle.changes.join("、")+" 个百分点。",
     "- **利润率**　毛利率 "+(r.finance&&r.gross==null?"金融股未提供，豁免":pct(r.gross))+"，净利率 "+pct(r.net)+"。",
-    "- **分红与财务**　"+(d.year-2)+"–"+d.year+" 年股利支付率依次为 "+r.payout.map(pct).join("、")+"，三期净现比 "+r.cash?.toFixed(2)+"，资产负债率 "+pct(r.debt)+"，ROE "+pct(r.roe)+"（"+(r.roePeriod||"报告期未知")+"）。",
+    "- **分红与财务**　"+(d.year-2)+"–"+d.year+" 年股利支付率依次为 "+r.payout.map(pct).join("、")+"，三期净现比 "+r.cash?.toFixed(2)+"，资产负债率 "+pct(r.debt)+"，ROE "+pct(r.roe)+"（"+(r.roePeriod||r.period)+"，门槛 "+pct(r.roeMin)+"）。",
     "- **成长与地位**　截至 "+r.period+"，营收同比 "+pct(r.salesYoY)+"，归母净利润同比 "+pct(r.profitYoY)+"。池内同行营收同比中位数 "+pct(r.industryGrowth)+"，"+d.year+" 年营收排名 "+(r.rank?r.rank+"/"+r.count:"样本不足")+"。",
     "- **估值**　PE（TTM）与 PB 历史分位分别为 "+pct(r.peRank)+"、"+pct(r.pbRank)+"。同行动态 PE、PB 中位数分别为 "+(r.peerPE??"—")+"、"+(r.peerPB??"—")+"。",
     "- **风险核查**　"+risk(r),"");
   lines.push("## 筛选口径","",
-    "东方财富数据。ROE ≥ 7.5%，毛利率 ≥ 16%（金融股无此数据时豁免），净利率 ≥ 8%，动态 PE 在 (0, 35]，PB 在 (0, 4.5]，股息率 ≥ 2%，三期累计净现比 ≥ 0.5。支付率、负债率和增长率均不设门槛。","",
-    "剔除行业高位风险及历史样本不足的公司，优先低位回升。财报信号滞后，不能保证识别顶部或拐点。按分红 25、行业周期 30、财务 20、估值 15、行业地位 10 分排序，每行业最多 4 只进入前 32 名。Workers AI（"+d.model+"）自主决定入选数量，每行业最多 2 只，可以空选。JSON 中的 AI 问题是待核实草稿。详见[选股规则](../AI_RULES.md)。","",
+    "东方财富数据。ROE 下限按各股财报确定（一季报 2.5%、半年报 5%、三季报 7.5%、年报 10%），毛利率 ≥ 16%（金融股无此数据时豁免），净利率 ≥ 8%，动态 PE 在 (0, 35]，PB 在 (0, 4.5]，股息率 ≥ 2%，三期累计净现比 ≥ 0.5。支付率、负债率和增长率均不设门槛。","",
+    "剔除行业高位风险及历史样本不足的公司，优先低位回升。财报信号滞后，不能保证识别顶部或拐点。按分红 25、行业周期 30、财务 20、估值 15、行业地位 10 分排序，所有合格公司均交给 AI。Workers AI（"+d.model+"）自主决定入选数量，行业不限，可以空选。JSON 中的 AI 问题是待核实草稿。详见[选股规则](../AI_RULES.md)。","",
     "同行至少 5 个有效样本才展示比较。行业增速和营收排名只反映池内近期表现，无法证明行业前景或市场份额。估值双低要求动态 PE、PB 都低于同行中位数，且 PE（TTM）、PB 历史分位均不超过 30%。这不能证明低估。支付率不能代替分红到账记录。仅供研究。","");
   return lines.join("\n");
 }

@@ -79,6 +79,15 @@ function median(values) {
   return sorted.length<5 ? null : round((sorted[Math.floor((sorted.length-1)/2)]+sorted[Math.floor(sorted.length/2)])/2);
 }
 
+function roeMinimum(label) {
+  const period=String(label||"").trim();
+  if(/一季报|第一季度|Q1|[-.]03[-.]31/.test(period)) return 2.5;
+  if(/半年报|中报|中期|Q2|[-.]06[-.]30/.test(period)) return 5;
+  if(/三季报|第三季度|Q3|[-.]09[-.]30/.test(period)) return 7.5;
+  if(/年报|年度|Q4|[-.]12[-.]31/.test(period)) return 10;
+  return null;
+}
+
 function compare(items) {
   const groups = new Map(), cycles=new Map();
   for (const r of items) {
@@ -99,7 +108,8 @@ function compare(items) {
     const key=r.industry+"/"+r.period;
     if(!cycles.has(key)) cycles.set(key,require("./industry_cycle.cjs").cycle(group.filter(x=>x.period && x.period===r.period)));
     r.cycle=cycles.get(key);
-    r.qualified=r.roe>=7.5 && (r.gross>=16 || (r.finance && r.gross==null)) &&
+    r.roeMin=roeMinimum(r.roePeriod || r.period);
+    r.qualified=r.roeMin!=null && r.roe>=r.roeMin && (r.gross>=16 || (r.finance && r.gross==null)) &&
       r.net>=8 && r.pe>0 && r.pe<=35 && r.pb>0 && r.pb<=4.5 && r.yieldPct>=2 && r.cash>=0.5;
     r.candidate=r.qualified && !["样本不足","高位风险"].includes(r.cycle.stage);
   }
@@ -117,5 +127,5 @@ async function build() {
   if(enriched<items.length*0.9) throw Error("行业和财报覆盖率不足 90%，保留上次分析");
   return {date,year,items};
 }
-module.exports={margins,facts,compare,build,universe,number};
+module.exports={roeMinimum,margins,facts,compare,build,universe,number};
 if(require.main===module) build().then(data=>fs.writeFileSync(process.argv[2],JSON.stringify(data)));
