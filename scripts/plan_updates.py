@@ -28,7 +28,10 @@ def plan(today, force=False, data=DATA):
 
 if __name__ == "__main__":
     today = beijing_today()
-    contract, etf, indexes = plan(today, force=os.environ["GITHUB_EVENT_NAME"] == "workflow_dispatch")
+    slot = os.getenv("CHECK_SLOT")
+    if slot and slot != today + "/morning":
+        raise SystemExit("拒绝过期或不匹配的早间检查")
+    contract, etf, indexes = plan(today, force=not slot and os.environ["GITHUB_EVENT_NAME"] == "workflow_dispatch")
     pending = contract or etf or bool(indexes)
     with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
         print(f"contract={str(contract).lower()}", file=output)

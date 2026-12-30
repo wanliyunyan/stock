@@ -16,6 +16,11 @@ export class VisitorCounter extends DurableObject {
 }
 
 export default {
+    async scheduled(controller, env) {
+        const result = await dispatchStockUpdate(controller.scheduledTime, env.STOCK_ACTIONS_TOKEN);
+        console.log("stock schedule", result);
+    },
+
     async fetch(request, env) {
         const url = new URL(request.url);
 
@@ -52,6 +57,41 @@ export default {
         });
     }
 };
+
+// 只允许 Cloudflare 定时事件调用。HTTP 路由没有 GitHub 写入能力。
+async function dispatchStockUpdate(scheduledTime, token) {
+    const time = new Date(scheduledTime + 8 * 3600000);
+    const day = time.toISOString().slice(0, 10);
+    const minute = time.getUTCHours() * 60 + time.getUTCMinutes();
+    const weekday = time.getUTCDay() % 6 !== 0;
+    const session = [480, 510, 540].includes(minute) ? "morning"
+        : weekday && [690, 707, 725].includes(minute) ? "noon"
+        : weekday && [900, 917, 935].includes(minute) ? "close" : null;
+    if (!session) return "outside schedule";
+    if (!token) throw new Error("Missing STOCK_ACTIONS_TOKEN");
+    const workflow = session === "morning" ? "update-active-etf.yml" : "market-snapshots.yml";
+    const url = "https://api.github.com/repos/wanliyunyan/stock/actions/workflows/" + workflow;
+    const headers = {
+        Authorization: "Bearer " + token,
+        Accept: "application/vnd.github+json",
+        "X-GitHub-Api-Version": "2026-03-10",
+        "User-Agent": "stock-cloudflare-scheduler"
+    };
+    const options = { headers, redirect: "error", cache: "no-store" };
+    const slot = day + "/" + session;
+    const list = await fetch(url + "/runs?branch=main&per_page=10", options);
+    if (!list.ok) throw new Error("GitHub run check HTTP " + list.status);
+    const { workflow_runs: runs } = await list.json();
+    if (runs.some(run => run.status !== "completed")) return slot + " already running";
+    // 即使检查和 GitHub 自带调度恰好重叠，工作流仍串行检查 main 上的文件。
+    const response = await fetch(url + "/dispatches", {
+        ...options, method: "POST", headers: { ...headers, "Content-Type": "application/json" },
+        body: JSON.stringify({ ref: "main", inputs: { check_slot: slot } })
+    });
+    if (!response.ok) throw new Error("GitHub dispatch HTTP " + response.status);
+    const run = response.status === 204 ? {} : await response.json();
+    return slot + " dispatched " + (run.workflow_run_id || run.id || "");
+}
 
 async function recordVisit(request, env) {
     if (request.method !== "GET") {

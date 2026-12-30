@@ -1,5 +1,5 @@
 name: 午休和收盘全量股票池快照
-run-name: 休市快照 · ${{ github.event_name == 'schedule' && '定时检查' || '手动全量采集' }}
+run-name: 休市快照 · ${{ inputs.check_slot && 'Cloudflare 补查' || github.event_name == 'schedule' && '定时检查' || '手动全量采集' }}
 
 on:
   schedule:
@@ -17,6 +17,11 @@ on:
     - cron: '35 15 * * 1-5'
       timezone: 'Asia/Shanghai'
   workflow_dispatch:
+    inputs:
+      check_slot:
+        description: 'Cloudflare 检查时段，手动全量运行请留空'
+        type: string
+        required: false
 
 permissions:
   contents: write
@@ -45,6 +50,7 @@ jobs:
         shell: bash
         env:
           SNAPSHOT_CRON: ${{ github.event.schedule }}
+          CHECK_SLOT: ${{ inputs.check_slot }}
         run: node scripts/update_snapshots.cjs | tee -a "$GITHUB_STEP_SUMMARY"
       - name: 提交校验通过的快照并发布
         shell: bash

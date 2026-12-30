@@ -28,9 +28,14 @@ function readExisting(file) {
 
 async function main() {
   const cron = process.env.SNAPSHOT_CRON;
-  const session = snapshotSession(Date.now(), cron);
+  const now = Date.now();
+  const session = snapshotSession(now, cron);
+  const slot = process.env.CHECK_SLOT;
+  if (slot && slot !== new Date(now + 8 * 3600000).toISOString().slice(0, 10) + "/" + session) {
+    throw new Error("拒绝过期或不匹配的休市检查");
+  }
   const { chromium } = require("playwright-core");
-  console.log(`- ${cron ? "定时检查 " + cron : "手动全量采集"} · 北京时间 · ${session === "noon" ? "午盘" : "收盘"}`);
+  console.log(`- ${slot ? "Cloudflare 检查 " + slot : cron ? "定时检查 " + cron : "手动全量采集"} · 北京时间 · ${session === "noon" ? "午盘" : "收盘"}`);
   const dir = path.join(root, "snapshots", session);
   fs.mkdirSync(dir, { recursive: true });
   const browser = await chromium.launch({ channel: process.platform === "win32" ? "msedge" : "chrome" });
@@ -45,7 +50,7 @@ async function main() {
         const file = id === "contract" ? "contract-daily" : id;
         const pool = JSON.parse(fs.readFileSync(path.join(root, "data", file + ".json"), "utf8"));
         const target = path.join(dir, id + ".json");
-        const existing = cron ? readExisting(target) : null;
+        const existing = cron || slot ? readExisting(target) : null;
         const data = await page.evaluate(args => window.buildMarketSnapshot(args), { id, pool, session, existing });
         if (data === null) {
           console.log(`- ${id} · 已完成，跳过 · ${existing.snapshotAt}`);

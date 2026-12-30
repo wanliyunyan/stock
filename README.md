@@ -97,7 +97,17 @@
 | 午盘 | 11:30 | 11:47 | 12:05 |
 | 收盘 | 15:00 | 15:17 | 15:35 |
 
-每次定时运行都按页面的校验规则逐池检查当日快照。已完成的池跳过，缺失、损坏、名单变化或时段不符的池重新采集。手动运行始终全量采集。午盘任务若延迟至 13:00 以后，不会覆盖收盘快照。定时触发依赖 GitHub Actions，若整个时段均未触发，需在休市窗口内手动运行。
+每次定时运行都按页面的校验规则逐池检查当日快照。已完成的池跳过，缺失、损坏、名单变化或时段不符的池重新采集。手动运行时将检查时段留空即可全量采集。午盘任务若延迟至 13:00 以后，不会覆盖收盘快照。
+
+### Cloudflare 定时触发
+
+Cloudflare Worker 和 GitHub 自带调度使用相同的北京时间。Worker 的 Cron Triggers 用 UTC，GitHub 的规则用上海时区。Worker 先检查目标工作流是否正在运行或排队，空闲时通过 GitHub API 请求 `main` 上的工作流。两个来源同时触发时，GitHub 会串行检查最新文件。只补查未完成项，已完成的股票池不会重复采集。
+
+1. 在 GitHub 创建细粒度令牌，仓库只选 `wanliyunyan/stock`，仓库权限选 **Actions → Read and write**。
+2. 在 Cloudflare 的 `stock` Worker 下添加 **Secret** 类型的 `STOCK_ACTIONS_TOKEN`，或在本地运行 `npx wrangler secret put STOCK_ACTIONS_TOKEN` 后按提示输入。不要把令牌写进代码、配置文件或日志。到期前轮换。
+3. 运行 `npx wrangler deploy` 同步代码和定时规则。Worker 没有公开触发接口。检查 Cloudflare 定时事件结果和 [GitHub Actions 记录](https://github.com/wanliyunyan/stock/actions)。Cloudflare 的请求显示为 `workflow_dispatch`，标题含“Cloudflare 补查”，GitHub 原生定时为 `schedule`。
+
+Worker 传入北京时间日期和时段，例如 `2026-12-30/close`。早间、午盘和收盘对应 `morning`、`noon` 和 `close`。工作流拒绝过期日期和不匹配的快照时段。若两个来源都未成功启动，仍可在 Actions 中手动补跑。
 
 [采集脚本](scripts/update_snapshots.cjs) 复用页面的财务指标和行情合并逻辑，为 12 个股票池分别保存筛选前全部股票、财务指标、行情、列信息和上证指数区间对比。各时段保留最近一次成功生成的文件。
 

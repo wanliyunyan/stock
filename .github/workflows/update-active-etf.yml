@@ -1,5 +1,5 @@
 name: 每日预筛合同负债及更新指数和主动 ETF
-run-name: 早间建池 · ${{ github.event_name == 'schedule' && '定时检查' || '手动全量更新' }}
+run-name: 早间建池 · ${{ inputs.check_slot && 'Cloudflare 补查' || github.event_name == 'schedule' && '定时检查' || '手动全量更新' }}
 
 on:
   schedule:
@@ -11,6 +11,11 @@ on:
     - cron: '0 9 * * *'
       timezone: 'Asia/Shanghai'
   workflow_dispatch:
+    inputs:
+      check_slot:
+        description: 'Cloudflare 检查时段，手动全量运行请留空'
+        type: string
+        required: false
 
 permissions:
   contents: write
@@ -32,6 +37,8 @@ jobs:
 
       - name: 按北京时间检查当天还需更新的股票池
         id: plan
+        env:
+          CHECK_SLOT: ${{ inputs.check_slot }}
         run: python3 scripts/plan_updates.py
 
       - name: 仅按合同负债建立当日样本
@@ -89,7 +96,7 @@ jobs:
 
       # GITHUB_TOKEN 推送的提交不会自动触发分支模式的 Pages 构建。
       - name: 发布到 GitHub Pages
-        if: steps.update.outputs.changed == 'true' || github.event_name == 'workflow_dispatch'
+        if: steps.update.outputs.changed == 'true' || (github.event_name == 'workflow_dispatch' && !inputs.check_slot)
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh api --method POST "repos/$GITHUB_REPOSITORY/pages/builds"

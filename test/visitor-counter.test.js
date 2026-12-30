@@ -3,14 +3,60 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 
-function loadWorker() {
+function loadWorker(fetch = globalThis.fetch) {
   const source = fs.readFileSync(path.join(__dirname, "..", "worker.js"), "utf8");
   const executable = source
     .replace('import { DurableObject } from "cloudflare:workers";', "class DurableObject { constructor(ctx, env) { this.ctx = ctx; this.env = env; } }")
     .replace("export class VisitorCounter", "class VisitorCounter")
     .replace("export default", "const worker =");
-  return new Function(`${executable}; return { worker, VisitorCounter };`)();
+  return new Function("fetch", `${executable}; return { worker, VisitorCounter };`)(fetch);
 }
+
+test("Cloudflare cron covers the nine Beijing slots and only dispatches incremental checks", async () => {
+  const config = JSON.parse(fs.readFileSync(path.join(__dirname, "..", "wrangler.jsonc"), "utf8"));
+  const slots = config.triggers.crons.flatMap(cron => {
+    const [minutes, hour, , , days] = cron.split(" ");
+    return minutes.split(",").map(m => [Number(hour) + 8, Number(m), days]);
+  });
+  assert.deepEqual(slots, [[8,0,"*"],[8,30,"*"],[9,0,"*"],[11,30,"1-5"],[11,47,"1-5"],
+    [12,5,"1-5"],[15,0,"1-5"],[15,17,"1-5"],[15,35,"1-5"]]);
+  const calls = [];
+  const {worker} = loadWorker(async (url, options) => {
+    assert.equal(options.headers.Authorization, "Bearer test-only");
+    assert.equal(options.redirect, "error");
+    if (!options.method) return Response.json({workflow_runs: []});
+    calls.push([url, JSON.parse(options.body)]);
+    return Response.json({workflow_run_id: 123});
+  });
+  for (const [hour, minute] of slots) {
+    await worker.scheduled({scheduledTime: Date.UTC(2026,11,30,hour-8,minute)}, {STOCK_ACTIONS_TOKEN:"test-only"});
+    const name = hour < 10 ? "update-active-etf" : "market-snapshots";
+    const session = hour < 10 ? "morning" : hour < 13 ? "noon" : "close";
+    assert.deepEqual(calls.pop(), [
+      "https://api.github.com/repos/wanliyunyan/stock/actions/workflows/" + name + ".yml/dispatches",
+      {ref:"main", inputs:{check_slot:"2026-12-30/" + session}}
+    ]);
+  }
+});
+
+test("no public dispatch, no weekend snapshot, no parallel dispatch and no silent auth failures", async () => {
+  let checks = 0;
+  const {worker} = loadWorker(async (url, options) => {
+    assert.equal(options.method, undefined);
+    checks++;
+    return Response.json({workflow_runs:[{status:"queued"}]});
+  });
+  const env = {STOCK_ACTIONS_TOKEN:"test-only"};
+  const event = {scheduledTime: Date.UTC(2026,11,30,7,17)};
+  assert.equal((await worker.fetch(new Request("https://example.org/api/dispatch",{method:"POST"}),env)).status,404);
+  await worker.scheduled({scheduledTime:Date.UTC(2026,11,26,7,17)},env);
+  await assert.rejects(worker.scheduled(event,{}), /Missing/);
+  assert.equal(checks,0);
+  await worker.scheduled(event,env);
+  assert.equal(checks,1);
+  const denied=loadWorker(async()=>new Response("denied",{status:403}));
+  await assert.rejects(denied.worker.scheduled(event,env), /HTTP 403/);
+});
 
 test("visit endpoint increments through the Durable Object namespace", async () => {
   const { worker } = loadWorker();
