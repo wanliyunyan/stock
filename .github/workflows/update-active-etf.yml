@@ -39,7 +39,7 @@ jobs:
         run: python3 scripts/update_active_etf.py | tee -a "$GITHUB_STEP_SUMMARY"
         shell: bash
 
-      - name: 下载并核对中证、国证 9 份成分股名单
+      - name: 下载并核对中证、国证 10 份成分股名单
         id: indexes
         continue-on-error: true
         shell: bash

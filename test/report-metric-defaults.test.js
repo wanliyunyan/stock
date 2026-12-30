@@ -457,7 +457,7 @@ test("Eastmoney's extra speed column stays hidden", () => {
 
 const indexSizes = {
   931052: 100, 931526: 50, 932366: 50, 980092: 100, 932365: 100,
-  932368: 50, 980081: 100, 932315: 50, 931446: 100
+  932368: 50, 980081: 100, 932309: 50, 932315: 50, 931446: 100
 };
 async function loadPool(context, id) {
   const file = path.join(__dirname, "..", "data", id + ".json");
@@ -467,7 +467,7 @@ async function loadPool(context, id) {
   context.stockPools.set(id, pool);
 }
 
-test("all eleven stock pools live in data", () => {
+test("all configured stock pools live in data", () => {
   const files = fs.readdirSync(path.join(__dirname, "..", "data")).filter(name => name.endsWith(".json"));
   assert.deepEqual(files.sort(), [...Object.keys(indexSizes), "active-etf", "contract-daily"].map(id => id + ".json").sort());
   const daily = JSON.parse(fs.readFileSync(path.join(__dirname, "..", "data", "contract-daily.json"), "utf8"));
