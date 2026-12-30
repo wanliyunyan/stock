@@ -1124,6 +1124,7 @@
           <span class="contract-hard-rule"><strong>硬性要求：</strong>当期合同负债须为近5期最大或第二大，且高于近5期平均值</span>
         </div>
         <div class="query-links">
+          <a class="source-link" href="https://github.com/wanliyunyan/stock/tree/main/research" target="_blank" rel="noopener noreferrer">AI 日报</a>
           <a class="source-link" id="sourceLink" href="#" target="_blank" rel="noreferrer">来源页面</a>
           <a class="source-link repository-link" href="https://github.com/wanliyunyan/stock" target="_blank" rel="noopener noreferrer" title="GitHub" aria-label="GitHub">
             <svg width="20" height="20" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true" focusable="false">
@@ -1502,6 +1503,16 @@
         rows: []
       };
 
+      if (location.protocol === "file:" && window.generateDividendReview === true) {
+        window.reviewMetrics = async (codes, year) => {
+          const years = [year - 2, year - 1, year];
+          const q = buildEastmoneyQuery([codes.join(","), "所属申万行业", "最新报告期营业收入同比增长率",
+            "最新报告期归母净利润同比增长率", "最新报告期资产负债率",
+            ...years.flatMap(y => [y+"年股利支付率", y+"年营业收入", y+"年归母净利润"])]);
+          return normalizeEastmoneyResponse(await requestEastmoney(q), q).rows;
+        };
+        return;
+      }
       if (location.protocol === "file:" && window.generateMarketSnapshots === true) {
         window.snapshotPools = ["contract", ...Object.keys(poolSizes)];
         window.buildMarketSnapshot = buildMarketSnapshot;

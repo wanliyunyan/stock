@@ -12,13 +12,13 @@ function loadWorker(fetch = globalThis.fetch) {
   return new Function("fetch", `${executable}; return { worker, VisitorCounter };`)(fetch);
 }
 
-test("Cloudflare cron covers three Beijing slots with one check ten minutes later", async () => {
+test("Cloudflare runs research once and checks three market slots ten minutes later", async () => {
   const config = JSON.parse(fs.readFileSync(path.join(__dirname, "..", "wrangler.jsonc"), "utf8"));
   const slots = config.triggers.crons.flatMap(cron => {
     const [minutes, hour, , , days] = cron.split(" ");
     return minutes.split(",").map(m => [Number(hour) + 8, Number(m), days]);
   });
-  assert.deepEqual(slots, [[9,0,"*"],[9,10,"*"],[11,30,"1-5"],[11,40,"1-5"],
+  assert.deepEqual(slots, [[16,0,"*"],[9,0,"*"],[9,10,"*"],[11,30,"1-5"],[11,40,"1-5"],
     [15,0,"1-5"],[15,10,"1-5"]]);
   const calls = [];
   const {worker} = loadWorker(async (url, options) => {
@@ -30,8 +30,8 @@ test("Cloudflare cron covers three Beijing slots with one check ten minutes late
   });
   for (const [hour, minute] of slots) {
     await worker.scheduled({scheduledTime: Date.UTC(2026,11,30,hour-8,minute)}, {STOCK_ACTIONS_TOKEN:"test-only"});
-    const name = hour < 10 ? "update-active-etf" : "market-snapshots";
-    const session = hour < 10 ? "morning" : hour < 13 ? "noon" : "close";
+    const name = hour === 16 ? "daily-ai" : hour < 10 ? "update-active-etf" : "market-snapshots";
+    const session = hour === 16 ? "review" : hour < 10 ? "morning" : hour < 13 ? "noon" : "close";
     assert.deepEqual(calls.pop(), [
       "https://api.github.com/repos/wanliyunyan/stock/actions/workflows/" + name + ".yml/dispatches",
       {ref:"main", inputs:{check_slot:"2026-12-30/" + session}}

@@ -6,6 +6,17 @@ const EASTMONEY_QUOTE_FALLBACK_API = "https://push2his.eastmoney.com/api/qt/ulis
 const VISIT_COUNTER_NAME = "site";
 
 export class VisitorCounter extends DurableObject {
+    async reserveReview(limit = 100) {
+        const today = new Date().toISOString().slice(0, 10);
+        return this.ctx.storage.transaction(async tx => {
+            const state = await tx.get("ai-budget");
+            const calls = state?.day === today ? state.calls : 0;
+            if (calls >= limit) return false;
+            await tx.put("ai-budget", { day: today, calls: calls + 1 });
+            return true;
+        });
+    }
+
     async increment() {
         const storedValue = await this.ctx.storage.get("count");
         const currentValue = Number.isSafeInteger(storedValue) && storedValue >= 0 ? storedValue : 0;
@@ -24,6 +35,8 @@ export default {
     async fetch(request, env) {
         const url = new URL(request.url);
 
+        if (url.pathname === "/internal/dividend-selection") return reviewBatch(request, env, true);
+        if (url.pathname === "/internal/dividend-review") return reviewBatch(request, env);
         if (request.method === "OPTIONS") {
             return new Response(null, { status: 204, headers: corsHeaders() });
         }
@@ -64,12 +77,13 @@ async function dispatchStockUpdate(scheduledTime, token) {
     const day = time.toISOString().slice(0, 10);
     const minute = time.getUTCHours() * 60 + time.getUTCMinutes();
     const weekday = time.getUTCDay() % 6 !== 0;
-    const session = [540, 550].includes(minute) ? "morning"
+    const session = minute === 960 ? "review" : [540, 550].includes(minute) ? "morning"
         : weekday && [690, 700].includes(minute) ? "noon"
         : weekday && [900, 910].includes(minute) ? "close" : null;
     if (!session) return "outside schedule";
     if (!token) throw new Error("Missing STOCK_ACTIONS_TOKEN");
-    const workflow = session === "morning" ? "update-active-etf.yml" : "market-snapshots.yml";
+    const workflow = session === "review" ? "daily-ai.yml" :
+        session === "morning" ? "update-active-etf.yml" : "market-snapshots.yml";
     const url = "https://api.github.com/repos/wanliyunyan/stock/actions/workflows/" + workflow;
     const headers = {
         Authorization: "Bearer " + token,
@@ -84,7 +98,7 @@ async function dispatchStockUpdate(scheduledTime, token) {
     const { workflow_runs: runs } = await list.json();
     // 主时间起已有记录（含排队、失败、取消）即算触发过。十分钟后仅补漏触发。
     const start = Date.parse(day + "T00:00:00+08:00") +
-        { morning: 540, noon: 690, close: 900 }[session] * 60000;
+        { review: 960, morning: 540, noon: 690, close: 900 }[session] * 60000;
     if (runs.some(run => Date.parse(run.created_at) >= start || run.status !== "completed")) {
         return slot + " already triggered";
     }
@@ -96,6 +110,44 @@ async function dispatchStockUpdate(scheduledTime, token) {
     if (!response.ok) throw new Error("GitHub dispatch HTTP " + response.status);
     const run = response.status === 204 ? {} : await response.json();
     return slot + " dispatched " + (run.workflow_run_id || run.id || "");
+}
+
+async function reviewBatch(request, env, select = false) {
+    if (request.method !== "POST" || !env.REVIEW_KEY ||
+        request.headers.get("Authorization") !== "Bearer " + env.REVIEW_KEY) {
+        return new Response("Forbidden", {status:403});
+    }
+    const records = await request.json();
+    if (!Array.isArray(records) || !records.length || records.length > (select ? 32 : 20) ||
+        records.some(r => !Array.isArray(r) || r.length !== 20 || !/^\d{6}$/.test(r[0]) ||
+            !/^[\p{L}\p{N} ·*&-]{1,58}$/u.test(r[1]) ||
+            r.slice(2).some(x => x !== null && !Number.isFinite(x)))) {
+        return new Response("Invalid review batch", {status:400});
+    }
+    const lines = records.map(r => r.map(x => x ?? "?").join(",")).join("\n");
+    if (new TextEncoder().encode(lines).length > 4800) return new Response("Batch too large", {status:413});
+    if (!await env.VISIT_COUNTER.getByName(select ? "selection-limit" : "review-limit").reserveReview(select ? 3 : 100)) {
+        return new Response("Daily limit", {status:429});
+    }
+    const instructions = [
+        "逐行给长期分红成长研究者提出一个值得读年报核实的问题。每行只输出六位代码|一个具体的中文问句，严格按输入顺序。每句限28字，不写数字、标题或买卖建议。核实现金流能否覆盖分红，禁止反向表述。避免根据行业猜测具体产品，避免重复套话。例如：油轮运价回落后，自由现金流还能覆盖分红吗？",
+        "依据三年支付率、增长与现金覆盖判断持续性；关注利润下降、高派息、周期和估值陷阱。银行保险不用净现比和负债率，提示核查资本或资产质量。",
+        "行业增速只代表池内同业近期景气，营收排名不代表市场份额，估值低分位不等于低估。不能推断未来增长或虚构数据。不要在问题中断言数据变化，改用条件句。?为缺失。",
+        "顺序：代码|行业及公司名|股息率%|连续三个年度支付率%（三列从旧到新）|两年营收复合增速%|两年归母利润复合增速%|最新营收同比%|最新归母同比%|净现比|资产负债率%|动态PE|PB|PE历史分位|PB历史分位|池内同业营收增速中位数%|池内营收名次|同行样本数|金融股标记",
+        lines,
+        "数据结束。只输出" + records.length + "行，每行格式为：股票代码|针对该企业分红可持续性的研究问题？不要复述数据。禁止假定所有企业都高派息。"
+    ];
+    const prompt = select ? [
+        "请从输入中选出适合长期跟踪的十只分红成长股，并按优先级列出其余备选。综合三年支付率稳定性、股息、成长持续性、行业景气、同行营收地位、现金覆盖、负债和估值。避免追逐异常高增长、高派息及周期高点，优先行业分散。只输出所有输入六位代码，每行一个，最优在前，禁止输出解释和序号。缺失值为?。",
+        instructions[3], lines
+    ].join("\n") : instructions.join("\n");
+    const result = await env.AI.run("@cf/zai-org/glm-4.7-flash", {
+        messages:[{role:"user",content:prompt}], max_tokens:920, temperature:0.35,
+        chat_template_kwargs:{enable_thinking:false}
+    });
+    const text = result.choices?.[0]?.message?.content ?? result.response;
+    if (typeof text !== "string") return new Response("Empty AI output", {status:502});
+    return Response.json({text,neurons:result.usage?.neurons ?? null}, {headers:{"Cache-Control":"no-store"}});
 }
 
 async function recordVisit(request, env) {

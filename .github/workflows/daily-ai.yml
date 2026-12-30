@@ -1,0 +1,52 @@
+name: 分红成长研究
+run-name: 分红成长研究 · ${{ inputs.check_slot && 'Cloudflare' || github.event_name == 'schedule' && '定时分析' || '手动分析' }}
+
+on:
+  schedule:
+    - cron: '0 16 * * *'
+      timezone: 'Asia/Shanghai'
+  workflow_dispatch:
+    inputs:
+      check_slot:
+        description: 'Cloudflare 日期和时段，手动运行请留空'
+        type: string
+        required: false
+
+permissions:
+  contents: write
+  pages: write
+
+concurrency:
+  group: daily-ai
+  cancel-in-progress: false
+
+jobs:
+  research:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - name: 验证规则并安装浏览器驱动
+        run: |
+          node --test
+          npm install --ignore-scripts --no-save --package-lock=false playwright-core@1.66.1
+      - name: 汇总全部收盘名单并分批分析
+        env:
+          REVIEW_KEY: ${{ secrets.REVIEW_KEY }}
+          CHECK_SLOT: ${{ inputs.check_slot }}
+        run: node scripts/run_reviews.cjs
+      - name: 提交完整分析并发布
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git add -- README.md research/
+          if git diff --cached --quiet; then exit 0; fi
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit -m "更新全池分红成长研究"
+          git pull --rebase origin main
+          git push origin HEAD:main
+          gh api --method POST "repos/$GITHUB_REPOSITORY/pages/builds"
