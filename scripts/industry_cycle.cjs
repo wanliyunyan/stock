@@ -1,62 +1,93 @@
-const {pathToFileURL}=require("node:url");
-const path=require("node:path");
-
-function periods(period) {
-  const q=Number(period.slice(0,4))*4+Number(period.slice(5,7))/3-1;
-  return [16,12,8,4,0,6,5,2,1].map(offset=>{
-    const n=q-offset, year=Math.floor(n/4), i=n%4;
-    return {name:year+"年"+["一季报","半年报","三季报","报"][i],
-      key:"XSJLL{"+year+["-03-31","-06-30","-09-30","-12-31"][i]+"}"};
-  });
+const {download,periods}=require("./market_panel.cjs");
+const allowed=["低位开始回升","低位逐渐企稳","中位持续改善"];
+const round=n=>Math.round(n*100)/100;
+function median(values){
+  const a=values.filter(Number.isFinite).sort((a,b)=>a-b);
+  return a.length<5?null:round((a[Math.floor((a.length-1)/2)]+a[Math.floor(a.length/2)])/2);
 }
-
-async function history(items) {
-  const {chromium}=require("playwright-core");
-  const browser=await chromium.launch({channel:process.platform==="win32"?"msedge":"chrome"});
-  try {
-    const page=await browser.newPage();
-    await page.addInitScript(()=>{window.generateDividendReview=true;});
-    await page.goto(pathToFileURL(path.resolve(__dirname,"../index.html")).href);
-    for(const period of new Set(items.map(r=>r.period).filter(Boolean))){
-      const fields=periods(period);
-      const list=items.filter(r=>r.period===period);
-      for(let i=0;i<list.length;i+=100){
-        const batch=list.slice(i,i+100);
-        const rows=await page.evaluate(([codes,labels])=>window.reviewCycle(codes,labels),
-          [batch.map(r=>r.code),fields.map(f=>f.name)]);
-        const byCode=new Map(rows.map(r=>[r.SECURITY_CODE,r]));
-        for(const r of batch){
-          const row=byCode.get(r.code);
-          r.margins=fields.map(f=>{
-            const s=String(row?.[f.key]??"").split("|")[0].replace("%","");
-            return s.trim() && Number.isFinite(+s)?Number(s):null;
-          });
-        }
-        console.log("行业历史",period,i+batch.length,list.length);
+function summarize(industry,rows,dates){
+  const get=(r,k,i)=>r[k+"{"+dates[i].date+"}"];
+  const years=Array.from({length:10},(_,i)=>36-i*4);
+  const quarters=[7,6,5,4,3,2,1,0];
+  const margins=rows.filter(r=>years.every(i=>Number.isFinite(get(r,"XSJLL",i))));
+  const series=years.map(i=>median(margins.map(r=>get(r,"XSJLL",i))));
+  const low=Math.min(...series),span=Math.max(...series)-low;
+  const level=series.every(Number.isFinite)&&span>0?round(100*(series.at(-1)-low)/span):null;
+  function change(k,i,points=false){
+    return median(rows.map(r=>{
+      const a=get(r,k,i),b=get(r,k,i+4);
+      if(!Number.isFinite(a)||!Number.isFinite(b)||(!points&&!b))return null;
+      return points?a-b:100*(a-b)/Math.abs(b);
+    }));
+  }
+  const changes=quarters.map(i=>change("XSJLL",i,true));
+  const sales=quarters.map(i=>change("OPERATEREVE",i));
+  const profits=quarters.map(i=>change("PARENT_NETPROFIT",i));
+  const recent=rows.filter(r=>Number.isFinite(get(r,"XSJLL",0))).length;
+  const ready=level!=null && recent>=rows.length/2 && [...changes,...sales,...profits].every(Number.isFinite);
+  return {industry,total:rows.length,count:margins.length,recent,series,level,changes,sales,profits,
+    gross:change("XSMLL",0,true),inventory:change("INVENTORY",0),
+    capex:change("BUYFILASSETPAY",0),cashFlow:change("NETOPERATECASHFLOW",0),
+    stage:ready?"待判断":"样本不足"};
+}
+function prepare(panel){
+  const groups=new Map(),dates=periods(panel.period);
+  const byCode=new Map();
+  for(const row of panel.rows){
+    const industry=row.sw?.split("-")[1];
+    if(!industry||industry==="--")continue;
+    if(!groups.has(industry))groups.set(industry,[]);
+    groups.get(industry).push(row);
+    byCode.set(row.code,industry);
+  }
+  const sectors=[...groups].map(([name,rows])=>summarize(name,rows,dates));
+  if(!sectors.some(r=>r.stage==="待判断"))throw Error("全行业历史数据不可用");
+  return {sectors,byCode,groups};
+}
+function accept(s,label){
+  if(s.stage!=="待判断" || s.level==null)return false;
+  const band=s.level<=40?["A","B"]:s.level<=60?["C"]:[];
+  if (!band.includes(label))return false;
+  const latest=s.changes.at(-1), previous=s.changes.at(-2);
+  const profit=s.profits.at(-1);
+  // Reject a positive label contradicted by the reported trend. Never promote a rejected sector.
+  if(label==="B")return latest>=-0.5 && latest>=previous-0.2 && profit>=-5;
+  return latest>0 && profit>0 && (label!=="C" || (previous>0 && s.profits.at(-2)>0));
+}
+function parseCycle(text,batch){
+  const label=text.trim();
+  if(!/^[ABCX]$/.test(label)||batch.length!==1)throw Error("行业分类回复无效");
+  const s=batch[0];
+  return [{...s,aiLabel:label,stage:accept(s,label)?allowed["ABC".indexOf(label)]:"不符合"}];
+}
+async function infer(batch){
+  const data=batch.map(s=>[s.industry,s.level,...s.series,...s.changes,...s.sales,...s.profits,s.gross,s.inventory,s.capex,s.cashFlow]);
+  const response=await fetch("https://stock.88527712pan.workers.dev/internal/industry-cycle",{
+    method:"POST",headers:{Authorization:"Bearer "+process.env.REVIEW_KEY,"Content-Type":"application/json"},
+    body:JSON.stringify(data),signal:AbortSignal.timeout(85000),redirect:"error"});
+  if(!response.ok)throw Error("Cloudflare 行业分类 HTTP "+response.status);
+  return response.json();
+}
+async function analyze(panel,call=infer){
+  const market=prepare(panel);
+  const queue=market.sectors.filter(s=>s.stage==="待判断");
+  let neurons=0;
+  async function loop(){
+    while(queue.length){
+      const batch=queue.splice(0,1);
+      for(let n=0;n<3;n++){
+        try{
+          const result=await call(batch);
+          neurons+=result.neurons??80;
+          const classified=parseCycle(result.text,batch);
+          classified.forEach((r,i)=>Object.assign(batch[i],r));
+          if(queue.length%10===0)console.log("Cloudflare 行业分析剩余",queue.length);
+          break;
+        }catch(e){if(n===2)throw e;console.warn(e.message.slice(0,80));}
       }
     }
-  } finally {await browser.close();}
-  if(items.filter(r=>r.margins?.every(Number.isFinite)).length<items.length*0.55)
-    throw Error("行业历史覆盖不足，停止发布");
-}
-// Fixed cohort across all nine observations avoids a change in constituents mimicking a turn.
-function cycle(group) {
-  const peers=group.filter(r=>r.margins?.length===9 && r.margins.every(Number.isFinite));
-  const count=peers.length;
-  if(count<5) return {stage:"样本不足",count};
-  function median(arr) {
-    arr.sort((a,b)=>a-b);
-    return Number(((arr[Math.floor((count-1)/2)]+arr[Math.floor(count/2)])/2).toFixed(2));
   }
-  const series=[0,1,2,3,4].map(i=>median(peers.map(r=>r.margins[i])));
-  const changes=[[7,5],[8,6],[4,3]].map(([a,b])=>median(peers.map(r=>r.margins[a]-r.margins[b])));
-  const low=Math.min(...series), span=Math.max(...series)-low;
-  const position=i=>span===0?50:Math.round(100*(series[i]-low)/span);
-  const level=position(4);
-  const [a,b,c]=changes;
-  const high=level>=80 || (position(3)>=80 && level>=60 && c<0);
-  const turn=level<=60 && b<=0 && c>b && (b>a || c>0);
-  const stage=high?"高位风险":turn?"低位回升":c<b?"走弱":"观察";
-  return {stage,count,level,series,changes};
+  await Promise.all([loop(),loop(),loop(),loop()]);
+  return {...market,neurons:Math.ceil(neurons)};
 }
-module.exports={history,periods,cycle};
+module.exports={allowed,prepare,accept,parseCycle,analyze,infer,median,download};

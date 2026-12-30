@@ -74,11 +74,6 @@ function facts(row, extra, year) {
     pbRank:number(field(row,"INDEX_PERCENTILE_PB{"))};
 }
 
-function median(values) {
-  const sorted=values.filter(Number.isFinite).sort((a,b)=>a-b);
-  return sorted.length<5 ? null : round((sorted[Math.floor((sorted.length-1)/2)]+sorted[Math.floor(sorted.length/2)])/2);
-}
-
 function roeMinimum(label) {
   const period=String(label||"").trim();
   if(/一季报|第一季度|Q1|[-.]03[-.]31/.test(period)) return 2.5;
@@ -88,31 +83,43 @@ function roeMinimum(label) {
   return null;
 }
 
-function compare(items) {
-  const groups = new Map(), cycles=new Map();
+function compare(items,market,year) {
+  const {allowed,median}=require("./industry_cycle.cjs");
+  const sectors=new Map(market?.sectors.map(s=>[s.industry,s]));
   for (const r of items) {
-    if (!groups.has(r.industry)) groups.set(r.industry,[]);
-    groups.get(r.industry).push(r);
-  }
-  for (const r of items) {
-    const group = r.industry === "未知" ? [] : groups.get(r.industry);
-    const peers = group.filter(x=>x.revenue>0);
-    r.count = peers.length;
-    r.rank = r.count>=5 && r.revenue>0 ? 1+peers.filter(x=>x.revenue>r.revenue).length : null;
-    r.industryGrowth = median(group.filter(x=>x.period===r.period).map(x=>x.salesYoY));
-    r.peerPE = median(group.map(x=>x.pe).filter(x=>x>0));
-    r.peerPB = median(group.map(x=>x.pb).filter(x=>x>0));
-    r.paid = r.payout.every(x=>x>0);
-    r.value = r.pb>0 && r.pbRank!=null && r.pbRank<=30 && r.pb<r.peerPB &&
+    delete r.margins;
+    delete r.score;
+    r.industry=market?.byCode.get(r.code)||"未知";
+    const group=market?.groups.get(r.industry)||[];
+    const key="OPERATEREVE{"+year+"-12-31}";
+    const peers=group.filter(x=>x[key]>0);
+    r.count=peers.length;
+    const revenue=peers.find(x=>x.code===r.code)?.[key];
+    r.rank=r.count>=5 && revenue>0?1+peers.filter(x=>x[key]>revenue).length:null;
+    r.cycle=sectors.get(r.industry)||{stage:"样本不足"};
+    r.industryGrowth=r.cycle.sales?.at(-1)??null;
+    r.peerPE=median(group.map(x=>x.pe).filter(x=>x>0));
+    r.peerPB=median(group.map(x=>x.pb).filter(x=>x>0));
+    r.paid=r.payout.every(x=>x>0);
+    r.value=r.pb>0 && r.pbRank!=null && r.pbRank<=30 && r.pb<r.peerPB &&
       r.pe>0 && r.peRank!=null && r.peRank<=30 && r.pe<r.peerPE;
-    const key=r.industry+"/"+r.period;
-    if(!cycles.has(key)) cycles.set(key,require("./industry_cycle.cjs").cycle(group.filter(x=>x.period && x.period===r.period)));
-    r.cycle=cycles.get(key);
     r.roeMin=roeMinimum(r.roePeriod || r.period);
     r.qualified=r.roeMin!=null && r.roe>=r.roeMin && (r.gross>=16 || (r.finance && r.gross==null)) &&
       r.net>=8 && r.pe>0 && r.pe<=35 && r.pb>0 && r.pb<=4.5 && r.yieldPct>=2 && r.cash>=0.5;
-    r.candidate=r.qualified && !["样本不足","高位风险"].includes(r.cycle.stage);
+    r.candidate=r.qualified && allowed.includes(r.cycle.stage);
   }
+}
+
+function marketPeriod(date) {
+  const year=Number(date.slice(0,4)),month=Number(date.slice(5,7));
+  if(month<=4)return (year-1)+"-09-30";
+  return year+(month<=8?"-03-31":month<=10?"-06-30":"-09-30");
+}
+
+function applyMarket(data,panel,market){
+  compare(data.items,market,data.year);
+  data.market={period:panel.period,total:panel.rows.length,counts:panel.counts,sectors:market.sectors,neurons:market.neurons};
+  return data;
 }
 
 async function build() {
@@ -120,12 +127,13 @@ async function build() {
   const year=Number(date.slice(0,4))-(Number(date.slice(5,7))<5 ? 2 : 1);
   const metrics=await fundamentals([...stocks.keys()],year);
   const items=[...stocks].map(([code,row])=>facts(row,metrics.get(code)||{},year));
-  await require("./industry_cycle.cjs").history(items);
-  compare(items);
+  const {download,analyze}=require("./industry_cycle.cjs");
+  const panel=await download(marketPeriod(date));
+  const data=applyMarket({date,year,items},panel,await analyze(panel));
   const enriched=items.filter(x=>x.period && x.industry!=="未知").length;
   console.log({date,year,enriched,total:items.length,candidates:items.filter(x=>x.candidate).length});
   if(enriched<items.length*0.9) throw Error("行业和财报覆盖率不足 90%，保留上次分析");
-  return {date,year,items};
+  return data;
 }
-module.exports={roeMinimum,margins,facts,compare,build,universe,number};
+module.exports={marketPeriod,applyMarket,roeMinimum,margins,facts,compare,build,universe,number};
 if(require.main===module) build().then(data=>fs.writeFileSync(process.argv[2],JSON.stringify(data)));

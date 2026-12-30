@@ -7,7 +7,7 @@ const model="@cf/zai-org/glm-4.7-flash";
 function compact(r) {
   return [r.code,r.industry+'·'+r.name,r.yieldPct,...r.payout,r.salesGrowth,r.profitGrowth,r.salesYoY,r.profitYoY,
     r.cash==null?null:+r.cash.toFixed(3),r.finance?null:r.debt,r.pe,r.pb,r.peRank,r.pbRank,r.industryGrowth,r.rank,r.count,+r.finance,
-    r.roe,r.roeMin??null,r.gross,r.net,["样本不足","高位风险","走弱","观察","低位回升"].indexOf(r.cycle.stage),r.cycle.level??null];
+    r.roe,r.roeMin??null,r.gross,r.net,1+require("./industry_cycle.cjs").allowed.indexOf(r.cycle.stage),r.cycle.level??null];
 }
 
 function parse(text,batch) {

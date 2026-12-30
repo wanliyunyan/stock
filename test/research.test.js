@@ -34,21 +34,47 @@ test("screenshot boundaries, declining financials and missing financial gross ma
   Object.assign(rows[1],{finance:false,gross:16});
   const invalid=[{finance:false},{gross:15.99},{net:7.99},{roe:7.49},{cash:0.49},{pb:4.51},{pe:35.01},{yieldPct:1.99}];
   invalid.forEach((v,i)=>Object.assign(rows[i+2],v));
-  compare(rows);
+  compare(rows,{byCode:new Map(rows.map(r=>[r.code,"银行"])),groups:new Map(),
+    sectors:[{industry:"银行",stage:"低位逐渐企稳"}]});
   assert.ok(rows[0].candidate && rows[1].candidate);
   assert.equal(shortlist(rows).length,10);
   assert.ok(rows.slice(2,10).every(r=>!r.candidate));
   assert.deepEqual([...parse("100000|分红是否可持续？\n999999|分红是否可持续？",rows).keys()],["100000"]);
 });
 
-test("comparable industry panel vetoes highs and detects improving low margins",()=>{
-  const {cycle,periods}=require("../scripts/industry_cycle.cjs");
-  const rows=pool().map(r=>({...r,margins:[20,18,12,8,9,14,13,11,12]}));
-  assert.equal(cycle(rows).stage,"低位回升");
-  assert.equal(cycle(rows.slice(0,4)).stage,"样本不足");
-  rows.forEach(r=>r.margins[4]=22);
-  assert.equal(cycle(rows).stage,"高位风险");
-  assert.equal(periods("2026-03-31")[8].name,"2025年报");
+test("only three coherent Cloudflare labels can qualify and rejected sectors never get promoted",()=>{
+  const {parseCycle,accept}=require("../scripts/industry_cycle.cjs");
+  const low={stage:"待判断",level:20,changes:[-1,0.3],profits:[-4,3]};
+  assert.equal(parseCycle("A",[low])[0].stage,"低位开始回升");
+  assert.equal(parseCycle("B",[low])[0].stage,"低位逐渐企稳");
+  assert.equal(parseCycle("X",[low])[0].stage,"不符合");
+  assert.equal(accept({...low,level:52,changes:[1,2],profits:[2,3]},"C"),true);
+  assert.equal(accept({...low,level:90},"A"),false);
+  assert.equal(accept({...low,changes:[-1,-2]},"B"),false);
+  assert.equal(accept({...low,stage:"样本不足"},"B"),false);
+  assert.throws(()=>parseCycle("观察",[low]));
+});
+
+test("market panel uses non-pool companies and the second SW segment",()=>{
+  const {prepare}=require("../scripts/industry_cycle.cjs");
+  const {periods}=require("../scripts/market_panel.cjs");
+  const dates=periods("2026-09-30");
+  const rows=Array.from({length:7},(_,i)=>{
+    const stock={code:String(100000+i),sw:"银行-城商行Ⅱ-城商行Ⅲ",industry:"银行Ⅱ"};
+    dates.forEach(({date},j)=>{
+      for(const key of ["OPERATEREVE","PARENT_NETPROFIT","XSJLL"])stock[key+"{"+date+"}"]=100+i+j;
+    });
+    return stock;
+  });
+  const market=prepare({period:"2026-09-30",rows});
+  const items=pool().slice(0,1);
+  compare(items,market,2025);
+  assert.equal(items[0].industry,"城商行Ⅱ");
+  assert.equal(items[0].cycle.count,7);
+  assert.equal(items[0].cycle.series.length,10);
+  assert.equal(items[0].cycle.changes.length,8);
+  assert.equal(items[0].candidate,false);
+  assert.equal(dates[3].name,"2025年报");
 });
 
 test("AI chooses variable count, explicit empty answer, no invented codes or alternatives",()=>{
@@ -73,6 +99,16 @@ test("all qualified stocks reach AI, including later batches and same-industry s
   const data=await require("../scripts/run_reviews.cjs").select({items,neurons:0},"2026-12-30");
   assert.deepEqual(sizes,[128,128,3]);
   assert.deepEqual(data.selected,items.map(r=>r.code));
+});
+
+test("a valid empty selection explains the financial intersection",()=>{
+  const {report}=require("../scripts/research_archive.cjs");
+  const items=pool().map(r=>({...r,industry:"半导体",yieldPct:1.56,candidate:false}));
+  const sectors=[{industry:"半导体",stage:"中位持续改善",changes:[1,2],profits:[2,3]}];
+  const md=report({items,selected:[],market:{sectors}});
+  assert.match(md,/最高 1.56%/);
+  assert.match(md,/未调用最终选股步骤/);
+  assert.doesNotMatch(md,/## 入选依据/);
 });
 
 test("daily archive keeps both dates, homepage points to latest, duplicates cannot overwrite",t=>{
