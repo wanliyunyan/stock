@@ -1504,6 +1504,10 @@
       };
 
       if (location.protocol === "file:" && window.generateDividendReview === true) {
+        window.reviewCycle = async (codes, periods) => {
+          const q = buildEastmoneyQuery([codes.join(","), ...periods.map(p=>p+"净利率")]);
+          return normalizeEastmoneyResponse(await requestEastmoney(q),q).rows;
+        };
         window.reviewMetrics = async (codes, year) => {
           const years = [year - 2, year - 1, year];
           const q = buildEastmoneyQuery([codes.join(","), "所属申万行业", "最新报告期营业收入同比增长率",

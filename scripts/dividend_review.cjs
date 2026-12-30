@@ -49,6 +49,10 @@ async function fundamentals(codes, year) {
   return all;
 }
 
+function margins(row) {
+  return {gross:number(field(row,"XSMLL{")),net:number(field(row,"XSJLL{"))};
+}
+
 function facts(row, extra, year) {
   const history = prefix => [year-2,year-1,year].map(y=>number(extra[prefix+"{"+y+"-12-31}"]));
   const revenue = history("OPERATEREVE"), profit = history("PARENT_NETPROFIT");
@@ -60,12 +64,12 @@ function facts(row, extra, year) {
   const finance = /银行|非银金融|券商|保险|证券/.test(industry);
   const payout = history("DIVIDEND_PAY_RATIO_HYA");
   const roe = field(row,"ROE_WEIGHT{");
-  return {code:row.SECURITY_CODE, name:row.SECURITY_SHORT_NAME, industry:group, finance,
+  return {...margins(row),code:row.SECURITY_CODE, name:row.SECURITY_SHORT_NAME, industry:group, finance,
     period, roePeriod:String(roe||"").split("|")[1] || null,
     yieldPct:number(field(row,"DIVIDEND_NEWRATIO_HYY{")), payout,
     salesGrowth:growth(revenue), profitGrowth:growth(profit), revenue:revenue[2],
     salesYoY:number(extra[current]), profitYoY:period ? number(field(extra,"最新归属母公司股东的净利润["+period+"]同比")) : null,
-    debt:number(field(extra,"DEBT_ASSET_RATIO{")), roe:number(roe), cash:number(row.CASH_CONVERSION_3Y),
+    debt:number(field(extra,"DEBT_ASSET_RATIO{")), roe:number(roe), cash:Number.isFinite(row.CASH_CONVERSION_3Y)?row.CASH_CONVERSION_3Y:number(row.CASH_CONVERSION_3Y),
     pe:number(row.PE_DYNAMIC), pb:number(row.PB), peRank:number(field(row,"PE_TTM_PERCENTILE{")),
     pbRank:number(field(row,"INDEX_PERCENTILE_PB{"))};
 }
@@ -76,7 +80,7 @@ function median(values) {
 }
 
 function compare(items) {
-  const groups = new Map();
+  const groups = new Map(), cycles=new Map();
   for (const r of items) {
     if (!groups.has(r.industry)) groups.set(r.industry,[]);
     groups.get(r.industry).push(r);
@@ -90,11 +94,14 @@ function compare(items) {
     r.peerPE = median(group.map(x=>x.pe).filter(x=>x>0));
     r.peerPB = median(group.map(x=>x.pb).filter(x=>x>0));
     r.paid = r.payout.every(x=>x>0);
-    r.growing = [r.salesGrowth,r.profitGrowth,r.salesYoY,r.profitYoY].every(x=>x>0);
     r.value = r.pb>0 && r.pbRank!=null && r.pbRank<=30 && r.pb<r.peerPB &&
-      (r.finance || (r.pe>0 && r.peRank!=null && r.peRank<=30 && r.pe<r.peerPE));
-    r.candidate = r.paid && r.yieldPct>=2 && r.payout[2]<=80 && r.growing &&
-      r.roe>0 && r.pe>0 && !r.finance && r.cash>=1 && r.debt!=null && r.debt<70;
+      r.pe>0 && r.peRank!=null && r.peRank<=30 && r.pe<r.peerPE;
+    const key=r.industry+"/"+r.period;
+    if(!cycles.has(key)) cycles.set(key,require("./industry_cycle.cjs").cycle(group.filter(x=>x.period && x.period===r.period)));
+    r.cycle=cycles.get(key);
+    r.qualified=r.roe>=7.5 && (r.gross>=16 || (r.finance && r.gross==null)) &&
+      r.net>=8 && r.pe>0 && r.pe<=35 && r.pb>0 && r.pb<=4.5 && r.yieldPct>=2 && r.cash>=0.5;
+    r.candidate=r.qualified && !["样本不足","高位风险"].includes(r.cycle.stage);
   }
 }
 
@@ -103,11 +110,12 @@ async function build() {
   const year=Number(date.slice(0,4))-(Number(date.slice(5,7))<5 ? 2 : 1);
   const metrics=await fundamentals([...stocks.keys()],year);
   const items=[...stocks].map(([code,row])=>facts(row,metrics.get(code)||{},year));
+  await require("./industry_cycle.cjs").history(items);
   compare(items);
   const enriched=items.filter(x=>x.period && x.industry!=="未知").length;
   console.log({date,year,enriched,total:items.length,candidates:items.filter(x=>x.candidate).length});
   if(enriched<items.length*0.9) throw Error("行业和财报覆盖率不足 90%，保留上次分析");
   return {date,year,items};
 }
-module.exports={facts,compare,build,universe,number};
+module.exports={margins,facts,compare,build,universe,number};
 if(require.main===module) build().then(data=>fs.writeFileSync(process.argv[2],JSON.stringify(data)));

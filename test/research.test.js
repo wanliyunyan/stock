@@ -9,31 +9,45 @@ const {parse}=require("../scripts/run_reviews.cjs");
 
 function pool() {
   return Array.from({length:18},(_,i)=>({
-    code:String(100000+i),name:"样本",industry:"行业"+Math.floor(i/3),
+    code:String(100000+i),name:"样本",cycle:{series:[],changes:[]},industry:"行业"+Math.floor(i/3),
     yieldPct:3,payout:[35,40,45],salesGrowth:6,profitGrowth:9,
     salesYoY:4,profitYoY:6,roe:10,cash:1.4,debt:40,pe:10,pb:2,note:"分红是否可持续？"
   }));
 }
 
-test("missing data and financials stay in coverage, outside the comparable shortlist",()=>{
+test("screenshot boundaries, declining financials and missing financial gross margin",()=>{
   const rows=pool();
-  rows[0].payout[0]=null;
-  rows[1].finance=true;
-  rows[2].salesYoY=-1;
-  rows[3].debt=null;
+  for(const r of rows) Object.assign(r,{industry:"银行",finance:true,gross:null,net:8,roe:7.5,pe:35,pb:4.5,
+    yieldPct:2,cash:0.5,debt:93,period:"2026-09-30",payout:[null,0,95],salesGrowth:-1,profitGrowth:-2,
+    salesYoY:-3,profitYoY:-4,margins:[20,18,12,8,9,14,13,11,12]});
+  Object.assign(rows[1],{finance:false,gross:16});
+  const invalid=[{finance:false},{gross:15.99},{net:7.99},{roe:7.49},{cash:0.49},{pb:4.51},{pe:35.01},{yieldPct:1.99}];
+  invalid.forEach((v,i)=>Object.assign(rows[i+2],v));
   compare(rows);
-  assert.equal(shortlist(rows).length,14);
-  assert.equal(rows[4].peerPE,null);
-  assert.equal(rows[4].value,false);
+  assert.ok(rows[0].candidate && rows[1].candidate);
+  assert.equal(shortlist(rows).length,4);
+  assert.ok(rows.slice(2,10).every(r=>!r.candidate));
   assert.deepEqual([...parse("100000|分红是否可持续？\n999999|分红是否可持续？",rows).keys()],["100000"]);
 });
 
-test("AI order respects universe, industry limit and distinct codes",()=>{
+test("comparable industry panel vetoes highs and detects improving low margins",()=>{
+  const {cycle,periods}=require("../scripts/industry_cycle.cjs");
+  const rows=pool().map(r=>({...r,margins:[20,18,12,8,9,14,13,11,12]}));
+  assert.equal(cycle(rows).stage,"低位回升");
+  assert.equal(cycle(rows.slice(0,4)).stage,"样本不足");
+  rows.forEach(r=>r.margins[4]=22);
+  assert.equal(cycle(rows).stage,"高位风险");
+  assert.equal(periods("2026-03-31")[8].name,"2025年报");
+});
+
+test("AI chooses variable count, explicit empty answer, no invented codes or alternatives",()=>{
   const rows=pool();
-  const order=picks("999999\n100000\n"+rows.map(r=>r.code).join("\n"),rows);
-  assert.equal(order.length,10);
-  assert.deepEqual(order.slice(0,3),["100000","100001","100003"]);
-  assert.throws(()=>picks("100000",rows));
+  assert.deepEqual(picks("NONE",rows),[]);
+  assert.deepEqual(picks("100000",rows),["100000"]);
+  assert.deepEqual(picks("100000\n100001\n100002",rows),["100000","100001"]);
+  assert.equal(picks(rows.map(r=>r.code).join("\n"),rows).length,12);
+  assert.throws(()=>picks("999999",rows));
+  assert.throws(()=>picks("",rows));
 });
 
 test("daily archive keeps both dates, homepage points to latest, duplicates cannot overwrite",t=>{
