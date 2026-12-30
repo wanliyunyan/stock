@@ -3,12 +3,36 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const vm = require("node:vm");
 const path = require("node:path");
+const { snapshotSession } = require("../scripts/update_snapshots.cjs");
 
 const html = fs.readFileSync(path.join(__dirname, "..", "index.html"), "utf8");
 const functions = html.match(/^      (?:async )?function \w+\([^\n]*\) \{[\s\S]*?^      \}/gm).join("\n");
 const context = vm.createContext({ AbortSignal, console });
 vm.runInContext(functions, context);
 const at = time => Date.parse(time + ":00+08:00");
+
+test("both workflows use Beijing time and late lunch runs never overwrite closing data", () => {
+  function schedule(name) {
+    const yaml = fs.readFileSync(path.join(__dirname, "..", ".github", "workflows", name + ".yml"), "utf8");
+    const entries = [...yaml.matchAll(/- cron: '([^']+)'\s+timezone: 'Asia\/Shanghai'/g)];
+    assert.equal(entries.length, (yaml.match(/- cron:/g) || []).length);
+    return entries.map(entry => entry[1]);
+  }
+  assert.deepEqual(schedule("update-active-etf"), ["0,30 8 * * *", "0 9 * * *"]);
+  const slots = schedule("market-snapshots");
+  assert.deepEqual(slots, ["30,47 11 * * 1-5", "5 12 * * 1-5", "0,17,35 15 * * 1-5"]);
+  for (const cron of slots) {
+    const [minutes, hour] = cron.split(" ");
+    for (const minute of minutes.split(",")) {
+      const time = at(`2026-12-30T${hour}:${minute.padStart(2, "0")}`);
+      assert.equal(snapshotSession(time, cron), context.marketWindow(time).split("/")[0]);
+    }
+  }
+  assert.throws(() => snapshotSession(at("2026-12-30T13:00"), slots[0]));
+  assert.throws(() => snapshotSession(at("2026-12-30T15:01"), slots[1]));
+  assert.throws(() => snapshotSession(at("2026-12-26T15:12"), slots[2]));
+  assert.equal(snapshotSession(at("2026-12-30T15:01"), ""), "close");
+});
 
 test("Beijing trading windows include the auction, exclude lunch and end at 15:00", () => {
   for (const [time, expected] of [
@@ -30,6 +54,16 @@ const snapshot = {
   rows: [{ SECURITY_CODE: "000400", NEWEST_PRICE: "10", realtimeUpdatedAt: at("2026-12-30T11:30") / 1000 }],
   quoteStatus: { type: "live", updatedCount: 1, total: 1 }
 };
+
+test("only a complete snapshot for the scheduled session and current pool is skipped", () => {
+  const done = (data, selected = index) => context.completedSnapshot(data, slot, snapshot.query, selected, selected);
+  assert.equal(done(snapshot), true);
+  assert.equal(done(null), false);
+  assert.equal(done({ ...snapshot, rows: [null] }), false);
+  assert.equal(done({ ...snapshot, snapshotAt: "2026-12-29 11:45:00" }), false);
+  assert.equal(done(snapshot, { ...index, codes: ["000401"] }), false);
+  assert.equal(done({ ...snapshot, session: "close" }), false);
+});
 
 test("snapshots reject stale quotes, partial lists, other queries and other sessions", () => {
   const valid = data => context.validMarketSnapshot(data, slot, snapshot.query, index);

@@ -2,9 +2,13 @@ name: 午休和收盘全量股票池快照
 
 on:
   schedule:
-    # UTC，对应北京时间周一至周五 11:30、15:00。
-    - cron: '30 3 * * 1-5'
-    - cron: '0 7 * * 1-5'
+    # 每个休市时段首次采集后错峰检查两次，只补缺失或无效的快照。
+    - cron: '30,47 11 * * 1-5'
+      timezone: 'Asia/Shanghai'
+    - cron: '5 12 * * 1-5'
+      timezone: 'Asia/Shanghai'
+    - cron: '0,17,35 15 * * 1-5'
+      timezone: 'Asia/Shanghai'
   workflow_dispatch:
 
 permissions:
@@ -33,7 +37,7 @@ jobs:
         continue-on-error: true
         shell: bash
         env:
-          EXPECTED_SESSION: ${{ github.event.schedule == '30 3 * * 1-5' && 'noon' || github.event.schedule == '0 7 * * 1-5' && 'close' || '' }}
+          SNAPSHOT_CRON: ${{ github.event.schedule }}
         run: node scripts/update_snapshots.cjs | tee -a "$GITHUB_STEP_SUMMARY"
       - name: 提交校验通过的快照并发布
         shell: bash

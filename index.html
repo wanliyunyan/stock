@@ -2694,7 +2694,21 @@
         return null;
       }
 
-      async function buildMarketSnapshot({ id, pool, session }) {
+      function completedSnapshot(existing, slot, query, index, pool) {
+        if (!existing) return false;
+        try {
+          if (!validMarketSnapshot(existing, slot, query, index)) return false;
+          // 早间建池失败时，采集脚本可能已实时重建合同负债样本。
+          if (index || !pool?.screenedAt?.startsWith(slot.split("/")[1])) return true;
+          const codes = new Set(existing.rows.map(row => row.SECURITY_CODE));
+          return existing.screenedAt === pool.screenedAt && pool.rows.length === codes.size &&
+            pool.rows.every(row => codes.has(row.SECURITY_CODE));
+        } catch {
+          return false;
+        }
+      }
+
+      async function buildMarketSnapshot({ id, pool, session, existing }) {
         const today = formatQuoteDateTime(Date.now() / 1000).slice(0, 10);
         const slot = session + "/" + today;
         if (id !== "contract") {
@@ -2704,6 +2718,7 @@
         }
         screenMode.value = id;
         const query = buildLiveQuery();
+        if (completedSnapshot(existing, slot, query, selectedIndex(), pool)) return null;
         const supplements = buildSupplementalMetricQueries();
         const source = id === "contract"
           ? await loadStockMetrics(pool?.query === query && pool.screenedAt?.startsWith(today) && validContractSource(pool)
