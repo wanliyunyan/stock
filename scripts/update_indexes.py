@@ -1,10 +1,10 @@
 """逐个核对中证、国证的官方成分股文件，失败的指数保留原快照。"""
 from datetime import datetime
-from stock_pool import save_pool
 import re
 import subprocess
+import sys
 
-import xlrd
+from stock_pool import save_pool
 
 
 SIZES = {
@@ -40,9 +40,11 @@ def read_members(code, sheet):
     return date, codes
 
 
-def update_indexes():
+def update_indexes(codes=SIZES):
+    import xlrd
+
     failed = []
-    for code in SIZES:
+    for code in codes:
         try:
             book = xlrd.open_workbook(file_contents=download(code))
             date, members = read_members(code, book.sheet_by_index(0))
@@ -55,6 +57,6 @@ def update_indexes():
 
 
 if __name__ == "__main__":
-    failed = update_indexes()
+    failed = update_indexes(sys.argv[1:] or SIZES)
     if failed:
         raise SystemExit("未更新指数：" + ", ".join(failed))

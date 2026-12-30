@@ -1,9 +1,14 @@
 """保存单个指数或主动 ETF 股票池。"""
 import json
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 
 DATA = Path(__file__).resolve().parents[1] / "data"
+
+
+def beijing_today():
+    return datetime.now(timezone(timedelta(hours=8))).date().isoformat()
 
 
 def save_pool(pool_id, date, codes, *, holding_counts=None):
@@ -20,6 +25,9 @@ def save_pool(pool_id, date, codes, *, holding_counts=None):
         ):
             raise ValueError("主动 ETF 持有基金数校验失败")
         updated["holdingCounts"] = {code: holding_counts[code] for code in sorted(codes)}
+    else:
+        # 指数清单可能仍是上一交易日，单独记录本次成功核验的日期。
+        updated["checkedOn"] = beijing_today()
     # 权重变化可能影响官方名单的排序，不因此改动股票代码顺序。
     if sorted(pool["codes"]) != sorted(codes):
         updated["codes"] = codes
