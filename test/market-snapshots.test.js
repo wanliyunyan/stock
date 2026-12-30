@@ -18,19 +18,20 @@ test("both workflows use Beijing time and late lunch runs never overwrite closin
     assert.equal(entries.length, (yaml.match(/- cron:/g) || []).length);
     return entries.map(entry => entry[1]);
   }
-  assert.deepEqual(schedule("update-active-etf"), ["0,30 8 * * *", "0 9 * * *"]);
+  assert.deepEqual(schedule("update-active-etf"), ["0 8 * * *", "30 8 * * *", "0 9 * * *"]);
   const slots = schedule("market-snapshots");
-  assert.deepEqual(slots, ["30,47 11 * * 1-5", "5 12 * * 1-5", "0,17,35 15 * * 1-5"]);
+  assert.deepEqual(slots, [
+    "30 11 * * 1-5", "47 11 * * 1-5", "5 12 * * 1-5",
+    "0 15 * * 1-5", "17 15 * * 1-5", "35 15 * * 1-5"
+  ]);
   for (const cron of slots) {
-    const [minutes, hour] = cron.split(" ");
-    for (const minute of minutes.split(",")) {
-      const time = at(`2026-12-30T${hour}:${minute.padStart(2, "0")}`);
-      assert.equal(snapshotSession(time, cron), context.marketWindow(time).split("/")[0]);
-    }
+    const [minute, hour] = cron.split(" ");
+    const time = at(`2026-12-30T${hour}:${minute.padStart(2, "0")}`);
+    assert.equal(snapshotSession(time, cron), context.marketWindow(time).split("/")[0]);
+    if (hour !== "15") assert.throws(() => snapshotSession(at("2026-12-30T15:01"), cron));
   }
   assert.throws(() => snapshotSession(at("2026-12-30T13:00"), slots[0]));
-  assert.throws(() => snapshotSession(at("2026-12-30T15:01"), slots[1]));
-  assert.throws(() => snapshotSession(at("2026-12-26T15:12"), slots[2]));
+  assert.throws(() => snapshotSession(at("2026-12-26T15:12"), slots[3]));
   assert.equal(snapshotSession(at("2026-12-30T15:01"), ""), "close");
 });
 

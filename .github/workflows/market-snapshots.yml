@@ -1,13 +1,20 @@
 name: 午休和收盘全量股票池快照
+run-name: 休市快照 · ${{ github.event_name == 'schedule' && '定时检查' || '手动全量采集' }}
 
 on:
   schedule:
     # 每个休市时段首次采集后错峰检查两次，只补缺失或无效的快照。
-    - cron: '30,47 11 * * 1-5'
+    - cron: '30 11 * * 1-5'
+      timezone: 'Asia/Shanghai'
+    - cron: '47 11 * * 1-5'
       timezone: 'Asia/Shanghai'
     - cron: '5 12 * * 1-5'
       timezone: 'Asia/Shanghai'
-    - cron: '0,17,35 15 * * 1-5'
+    - cron: '0 15 * * 1-5'
+      timezone: 'Asia/Shanghai'
+    - cron: '17 15 * * 1-5'
+      timezone: 'Asia/Shanghai'
+    - cron: '35 15 * * 1-5'
       timezone: 'Asia/Shanghai'
   workflow_dispatch:
 

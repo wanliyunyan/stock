@@ -1,9 +1,12 @@
 name: 每日预筛合同负债及更新指数和主动 ETF
+run-name: 早间建池 · ${{ github.event_name == 'schedule' && '定时检查' || '手动全量更新' }}
 
 on:
   schedule:
     # 北京时间首次建池和两次补跑，已完成的股票池会跳过。
-    - cron: '0,30 8 * * *'
+    - cron: '0 8 * * *'
+      timezone: 'Asia/Shanghai'
+    - cron: '30 8 * * *'
       timezone: 'Asia/Shanghai'
     - cron: '0 9 * * *'
       timezone: 'Asia/Shanghai'
