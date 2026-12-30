@@ -127,9 +127,9 @@ async function build() {
   const year=Number(date.slice(0,4))-(Number(date.slice(5,7))<5 ? 2 : 1);
   const metrics=await fundamentals([...stocks.keys()],year);
   const items=[...stocks].map(([code,row])=>facts(row,metrics.get(code)||{},year));
-  const {download,analyze}=require("./industry_cycle.cjs");
+  const {download,prepare}=require("./industry_cycle.cjs");
   const panel=await download(marketPeriod(date));
-  const data=applyMarket({date,year,items},panel,await analyze(panel));
+  const data=applyMarket({date,year,items},panel,prepare(panel));
   const enriched=items.filter(x=>x.period && x.industry!=="未知").length;
   console.log({date,year,enriched,total:items.length,candidates:items.filter(x=>x.candidate).length});
   if(enriched<items.length*0.9) throw Error("行业和财报覆盖率不足 90%，保留上次分析");

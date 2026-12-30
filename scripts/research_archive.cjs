@@ -55,6 +55,7 @@ function report(d) {
     "收盘快照 **"+d.date+"** · 全池去重 **"+d.items.length+"** 只 · AI 逐股分析 **"+d.reviewed+"** 只 · 通过初筛 **"+d.items.filter(r=>r.candidate).length+"** 只 · 入选 **"+rows.length+"** 只", "",
     "财务达标 "+d.items.filter(r=>r.qualified).length+" 只，其中金融股 "+d.items.filter(r=>r.qualified&&r.finance).length+" 只。周期不符合排除 "+d.items.filter(r=>r.qualified&&r.cycle.stage==="不符合").length+" 只，样本不足排除 "+d.items.filter(r=>r.qualified&&r.cycle.stage==="样本不足").length+" 只。通过周期筛选的金融股 "+d.items.filter(r=>r.finance&&r.candidate).length+" 只。","",
     ...(d.market?["**行业范围**　东方财富全 A 股 "+d.market.total+" 家，其中 "+sectors.reduce((n,r)=>n+r.total,0)+" 家可按当前申万二级行业分组。行业报告期 "+d.market.period+"。共 "+sectors.length+" 个行业，"+sectors.filter(r=>r.aiLabel).length+" 个由 Cloudflare Workers AI 判断，"+eligible.length+" 个符合三类信号。",""]:[]),
+    ...(d.market?.effort?["行业周期推理档位　"+d.market.effort,""]:[]),
     ...(d.selectionEfforts?.length?["最终选股实际推理档位（按批次）　"+d.selectionEfforts.join("、"),""]:[]),
     ...(d.notesSource?[d.notesSource+"。",""]:[]),
     ...(d.date===d.day?[]:["> 本期沿用最近可用收盘快照，请核对行情日期。",""]),
@@ -95,7 +96,10 @@ function archive(d,root=path.resolve(__dirname,"..")) {
   const dir=path.join(root,"research");
   fs.mkdirSync(dir,{recursive:true});
   const md=d.day+".md";
-  if(fs.existsSync(path.join(dir,md))) throw Error("当日日报已存在");
+  if(fs.existsSync(path.join(dir,md))){
+    if(d.market?.effort!=="high" || JSON.parse(fs.readFileSync(path.join(dir,d.day+".json"))).market?.effort==="high")
+      throw Error("当日日报已存在");
+  }
   const home=path.join(root,"README.md");
   const original=fs.readFileSync(home,"utf8");
   const link="**[查看最新分红成长名单 · "+d.day+"](research/"+md+")**"+(d.market?" · [全行业周期判断](research/"+d.day+"-industries.md)":"")+" · [历史日报](research/README.md) · [分析运行记录](https://github.com/wanliyunyan/stock/actions/workflows/daily-ai.yml)";

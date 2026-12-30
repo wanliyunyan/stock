@@ -97,7 +97,7 @@ test("all qualified stocks reach AI, including later batches and same-industry s
   t.mock.method(globalThis,"fetch",async (_,options)=>{
     const batch=JSON.parse(options.body);
     sizes.push(batch.length);
-    return Response.json({text:batch.map(r=>r[0]).join("\n"),neurons:1});
+    return Response.json({effort:"high",text:batch.map(r=>r[0]).join("\n"),neurons:1});
   });
   const data=await require("../scripts/run_reviews.cjs").select({items,neurons:0},"2026-12-30");
   assert.deepEqual(sizes,[128,128,3]);
@@ -157,15 +157,28 @@ test("only invalid positive labels get a second AI pass, never an X",async()=>{
   assert.equal(rows[1].aiLabel,"X");
 });
 
-test("selection retries incomplete output at medium and accepts an explicit empty result",async t=>{
-  const efforts=[];
+test("highest mode never downgrades and resumes at the unfinished selection batch",async t=>{
+  const efforts=[],sizes=[];
   t.mock.method(globalThis,"fetch",async (_,options)=>{
-    const effort=options.headers["X-Selection-Effort"];
-    efforts.push(effort);
-    return effort==="high"?new Response("incomplete",{status:502}):Response.json({text:"NONE",effort,neurons:10});
+    const batch=JSON.parse(options.body);
+    sizes.push(batch.length);
+    efforts.push(options.headers["X-Selection-Effort"]);
+    return sizes.length===2?new Response("quota",{status:429}):Response.json({text:"NONE",effort:"high",neurons:10});
   });
-  const data=await require("../scripts/run_reviews.cjs").select({items:[{...pool()[0],candidate:true}],neurons:0},"2026-12-30");
-  assert.deepEqual(efforts,["high","medium"]);
-  assert.deepEqual(data.selectionEfforts,["medium"]);
-  assert.deepEqual(data.selected,[]);
+  const d={items:Array.from({length:130},(_,i)=>({...pool()[0],code:String(100000+i),candidate:true}))};
+  const {select}=require("../scripts/run_reviews.cjs");
+  await assert.rejects(select(d,"2026-12-30"),/429/);
+  const resumed=await select(JSON.parse(JSON.stringify(d)),"2026-12-30");
+  assert.deepEqual(sizes,[128,2,2]);
+  assert.deepEqual(efforts,["high","high","high"]);
+  assert.deepEqual(resumed.selected,[]);
+});
+
+test("industry resume skips completed high judgments",async()=>{
+  const sectors=[{industry:"一",stage:"不符合",aiLabel:"X"},{industry:"二",stage:"待判断",level:10}];
+  await require("../scripts/industry_cycle.cjs").classify(sectors,async batch=>{
+    assert.deepEqual(batch.map(s=>s.industry),["二"]);
+    return {text:"1|X|MP"};
+  });
+  assert.equal(sectors[1].stage,"不符合");
 });

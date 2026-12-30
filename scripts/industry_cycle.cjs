@@ -70,7 +70,7 @@ function parseCycle(text,batch){
 async function retryConflicts(sectors,call=infer){
   let neurons=0;
   for(const keys of ["AB","C",""]){
-    const queue=sectors.filter(s=>s.stage==="不符合" && s.aiLabel && s.aiLabel!=="X" &&
+    const queue=sectors.filter(s=>s.stage==="不符合" && !s.initialLabel && s.aiLabel && s.aiLabel!=="X" &&
       (s.level<=40?"AB":s.level<=60?"C":"")===keys);
     while(queue.length){
       const rows=queue.splice(0,8);
@@ -80,9 +80,7 @@ async function retryConflicts(sectors,call=infer){
         neurons+=result.neurons??80;
         const revised=parseCycle(result.text,inputs);
         revised.forEach((s,i)=>Object.assign(rows[i],s,{initialLabel:rows[i].aiLabel}));
-      }catch{
-        console.warn("冲突复核失败，保留排除记录");
-      }
+      }catch(e){throw e;}
     }
   }
   return Math.ceil(neurons);
@@ -91,31 +89,28 @@ async function infer(batch){
   const data=batch.map(s=>[s.industry,s.level,...s.series,...s.changes,...s.sales,...s.profits,s.gross,s.inventory,s.capex,s.cashFlow]);
   const response=await fetch("https://stock.88527712pan.workers.dev/internal/industry-cycle",{
     method:"POST",headers:{Authorization:"Bearer "+process.env.REVIEW_KEY,"Content-Type":"application/json"},
-    body:JSON.stringify(data),signal:AbortSignal.timeout(85000),redirect:"error"});
+    body:JSON.stringify(data),signal:AbortSignal.timeout(360000),redirect:"error"});
   if(!response.ok)throw Error("Cloudflare 行业分类 HTTP "+response.status);
-  return response.json();
+  const result=await response.json();
+  if(result.effort!=="high")throw Error("未确认高推理档");
+  return result;
 }
-async function analyze(panel,call=infer){
-  const market=prepare(panel);
-  const queue=market.sectors.filter(s=>s.stage==="待判断");
-  let neurons=0;
+async function classify(sectors,call=infer) {
+  const queue=sectors.filter(s=>s.stage==="待判断").sort((a,b)=>a.level-b.level);
+  let stopped;
   async function loop(){
-    while(queue.length){
+    while(queue.length&&!stopped){
       const batch=queue.splice(0,8);
-      for(let n=0;n<3;n++){
-        try{
-          const result=await call(batch);
-          neurons+=result.neurons??80;
-          const classified=parseCycle(result.text,batch);
-          classified.forEach((r,i)=>Object.assign(batch[i],r));
-          if(queue.length%16===10||!queue.length)console.log("Cloudflare 行业分析剩余",queue.length);
-          break;
-        }catch(e){if(n===2)throw e;console.warn(e.message.slice(0,80));}
-      }
+      try{
+        const result=await call(batch);
+        const classified=parseCycle(result.text,batch);
+        classified.forEach((r,i)=>Object.assign(batch[i],r));
+        console.log("行业判断待处理",queue.length);
+      }catch(e){stopped=e;}
     }
   }
   await Promise.all([loop(),loop()]);
-  neurons+=await retryConflicts(market.sectors,call);
-  return {...market,neurons:Math.ceil(neurons)};
+  if(stopped)throw stopped;
+  await retryConflicts(sectors,call);
 }
-module.exports={retryConflicts,allowed,prepare,accept,parseCycle,analyze,infer,median,download};
+module.exports={retryConflicts,allowed,prepare,accept,parseCycle,classify,infer,median,download};

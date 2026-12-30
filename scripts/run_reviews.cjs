@@ -68,43 +68,96 @@ async function select(data,day) {
   data.day=day;
   data.model="@cf/openai/gpt-oss-120b";
   const rows=shortlist(data.items);
-  data.shortlist=rows.map(r=>r.code);
-  data.selected=[];
-  data.selectionEfforts=[];
-  for(let start=0;start<rows.length;start+=128) {
+  const codes=rows.map(r=>r.code);
+  if(data.shortlist && JSON.stringify(codes)!==JSON.stringify(data.shortlist))throw Error("候选快照已变化");
+  data.shortlist=codes;
+  data.selected??=[];
+  data.selectionEfforts??=[];
+  for(let start=data.selectionEfforts.length*128;start<rows.length;start+=128) {
     const batch=rows.slice(start,start+128);
-    const result=await selectBatch(batch);
-    data.selected.push(...result.codes);
+    const res=await fetch("https://stock.88527712pan.workers.dev/internal/dividend-selection",{
+      method:"POST",headers:{Authorization:"Bearer "+process.env.REVIEW_KEY,"Content-Type":"application/json","X-Selection-Effort":"high"},
+      body:JSON.stringify(batch.map(compact)),signal:AbortSignal.timeout(360000),redirect:"error"});
+    if(!res.ok)throw Error("AI selection HTTP "+res.status);
+    const result=await res.json();
+    if(result.effort!=="high")throw Error("未确认高推理档");
+    data.selected.push(...picks(result.text,batch));
     data.selectionEfforts.push(result.effort);
-    data.neurons+=result.neurons;
+    data.selectionNeurons=(data.selectionNeurons||0)+Math.ceil(result.neurons??80);
   }
   return data;
 }
 
-async function selectBatch(rows) {
-  for(const effort of ["high","medium","low"]) {
-    try {
-      const res=await fetch("https://stock.88527712pan.workers.dev/internal/dividend-selection",{
-        method:"POST",headers:{Authorization:"Bearer "+process.env.REVIEW_KEY,"Content-Type":"application/json","X-Selection-Effort":effort},
-        body:JSON.stringify(rows.map(compact)),signal:AbortSignal.timeout(effort==="high"?300000:120000),redirect:"error"});
-      if(!res.ok) throw Error("AI selection HTTP "+res.status);
-      const result=await res.json();
-      return {codes:picks(result.text,rows),effort:result.effort??"unknown",neurons:Math.ceil(result.neurons??80)};
-    } catch(e) {
-      if(effort==="low" || /HTTP (400|401|403|429)/.test(e.message)) throw e;
-      console.warn("选股未完成，切换推理档位",effort,e.message);
-    }
+const root=path.resolve(__dirname,"../research");
+const jobs=path.join(root,"pending");
+const cycle=require("./industry_cycle.cjs");
+function resetForHigh(data){
+  for(const s of data.market.sectors){
+    if(s.stage!=="样本不足")s.stage="待判断";
+    for(const key of ["aiLabel","initialLabel","evidence"])delete s[key];
   }
+  for(const key of ["selected","shortlist","selectedAt","selectionEfforts","selectionNeurons"])delete data[key];
+  for(const r of data.items){delete r.score;r.candidate=false;r.cycle={stage:"待判断"};}
+  data.market.neurons=0;
+  data.market.effort="high";
+  return data;
 }
 
-async function main() {
-  if(!process.env.REVIEW_KEY) throw Error("Missing REVIEW_KEY");
-  const day=new Date(Date.now()+8*3600000).toISOString().slice(0,10);
-  if(process.env.CHECK_SLOT && process.env.CHECK_SLOT!==day+"/review") throw Error("时段错误");
-  if(fs.existsSync(path.resolve(__dirname,"../research",day+".md"))) return console.log("今日分析已完成");
-  const data=await select(await review(await build()),day);
-  archive(data);
-  console.log(data.date,data.reviewed,"只，Neurons",data.neurons);
+async function finish(d){
+  const deadline=Date.now()+60*60*1000;
+  await cycle.classify(d.market.sectors,async batch=>{
+    if(Date.now()>deadline)throw Error("运行时间接近上限");
+    const result=await cycle.infer(batch);
+    d.market.neurons+=Math.ceil(result.neurons??0);
+    return result;
+  });
+  const groups=new Map(d.market.sectors.map(s=>[s.industry,s]));
+  for(const r of d.items){
+    r.cycle=groups.get(r.industry)||{stage:"样本不足"};
+    r.candidate=r.qualified&&cycle.allowed.includes(r.cycle.stage);
+  }
+  await select(d,d.day);
+  d.selectedAt??=new Date().toISOString();
+  if(d.items.some(r=>!r.note))await review(d);
 }
-module.exports={compact,parse,review,select};
-if(require.main===module) main().catch(e=>{console.error(e.message);process.exitCode=1;});
+
+async function main(){
+  if(!process.env.REVIEW_KEY)throw Error("Missing REVIEW_KEY");
+  const day=new Date(Date.now()+8*3600000).toISOString().slice(0,10);
+  const slot=process.env.CHECK_SLOT;
+  if(slot && ![day+"/review",day+"/resume"].includes(slot))throw Error("时段错误");
+  const resume=slot===day+"/resume"||process.env.CRON_SPEC==="10 8 * * *";
+  fs.mkdirSync(jobs,{recursive:true});
+  const file=path.join(jobs,day+".json");
+  const existing=path.join(root,day+".json");
+  if(!resume && !fs.existsSync(file)){
+    if(!fs.existsSync(existing)){
+      const fresh=resetForHigh({...await build(),day});
+      fs.writeFileSync(file,JSON.stringify(fresh));
+    }else if(process.env.REPROCESS==="true"){
+      const prior=JSON.parse(fs.readFileSync(existing));
+      if(prior.market.effort!=="high")fs.writeFileSync(file,JSON.stringify(resetForHigh(prior)));
+    }
+  }
+  const name=fs.readdirSync(jobs).filter(f=>/^\d{4}-\d\d-\d\d\.json$/.test(f)).sort()[0];
+  if(!name)return console.log("没有待续分析");
+  const job=path.join(jobs,name);
+  const d=JSON.parse(fs.readFileSync(job));
+  if(d.day+".json"!==name||d.market.effort!=="high")throw Error("无效进度文件");
+  const todayUTC=new Date().toISOString().slice(0,10);
+  if(d.resumeAfter===todayUTC)return console.log("等待免费额度重置");
+  delete d.resumeAfter;
+  try{
+    await finish(d);
+  }catch(error){
+    if(/429/.test(error.message))d.resumeAfter=todayUTC;
+    fs.writeFileSync(job,require("./research_archive.cjs").serialize(d));
+    console.warn("::warning::已保留进度，下次继续",d.day,error.message.slice(0,100));
+    throw error;
+  }
+  archive(d);
+  fs.unlinkSync(job);
+  console.log("已归档",d.day,d.selected.length);
+}
+module.exports={compact,parse,review,select,resetForHigh,finish};
+if(require.main===module)main().catch(e=>{console.error(e.message);process.exitCode=1;});

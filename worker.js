@@ -78,12 +78,12 @@ async function dispatchStockUpdate(scheduledTime, token) {
     const day = time.toISOString().slice(0, 10);
     const minute = time.getUTCHours() * 60 + time.getUTCMinutes();
     const weekday = time.getUTCDay() % 6 !== 0;
-    const session = minute === 960 ? "review" : [540, 550].includes(minute) ? "morning"
+    const session = minute === 490 ? "resume" : minute === 960 ? "review" : [540, 550].includes(minute) ? "morning"
         : weekday && [690, 700].includes(minute) ? "noon"
         : weekday && [900, 910].includes(minute) ? "close" : null;
     if (!session) return "outside schedule";
     if (!token) throw new Error("Missing STOCK_ACTIONS_TOKEN");
-    const workflow = session === "review" ? "daily-ai.yml" :
+    const workflow = ["review","resume"].includes(session) ? "daily-ai.yml" :
         session === "morning" ? "update-active-etf.yml" : "market-snapshots.yml";
     const url = "https://api.github.com/repos/wanliyunyan/stock/actions/workflows/" + workflow;
     const headers = {
@@ -99,7 +99,7 @@ async function dispatchStockUpdate(scheduledTime, token) {
     const { workflow_runs: runs } = await list.json();
     // 主时间起已有记录（含排队、失败、取消）即算触发过。十分钟后仅补漏触发。
     const start = Date.parse(day + "T00:00:00+08:00") +
-        { review: 960, morning: 540, noon: 690, close: 900 }[session] * 60000;
+        { resume:490, review: 960, morning: 540, noon: 690, close: 900 }[session] * 60000;
     if (runs.some(run => Date.parse(run.created_at) >= start || run.status !== "completed")) {
         return slot + " already triggered";
     }
@@ -113,8 +113,15 @@ async function dispatchStockUpdate(scheduledTime, token) {
     return slot + " dispatched " + (run.workflow_run_id || run.id || "");
 }
 
-async function reasonWithGPT(env,input,max_output_tokens,effort="low") {
-    const result=await env.AI.run("@cf/openai/gpt-oss-120b",{input,reasoning:{effort},max_output_tokens});
+async function reasonWithGPT(env,input,max_output_tokens) {
+    const effort="high";
+    let result;
+    try {
+        result=await env.AI.run("@cf/openai/gpt-oss-120b",{input,reasoning:{effort},max_output_tokens});
+    } catch(error) {
+        const quota=/quota|neurons|rate limit|daily limit|429/i.test(String(error));
+        return new Response(quota?"Quota exceeded":"Inference unavailable",{status:quota?429:503});
+    }
     const text=result.output?.find(x=>x.type==="message")?.content?.find(x=>x.type==="output_text")?.text
         ?? result.choices?.[0]?.message?.content ?? result.response;
     if(typeof text!=='string'||result.choices?.[0]?.finish_reason==='length'||result.status==="incomplete"||!text)return new Response("Incomplete analysis",{status:502});
@@ -137,7 +144,7 @@ async function industryCycle(request,env) {
         "每个行业独立判断，净利率和利润同比仍明显下滑不能选企稳。回升需最新净利率同比变动和利润同比均为正，持续改善需这两项连续两期为正。企稳要求最新净利率同比变化至少-0.5个百分点且较前期下降不超过0.2个百分点，利润同比不低于-5%。给每个判断选最重要的两项证据代号：L位置 M净利率变化 R营收 P利润 G毛利率 I库存 K资本开支 F经营现金流。逐行输出 编号|字母|两个证据代号 如 1|A|MP ，不加说明，编号从1开始。",
         bands.size===1?"本批行业仅可使用标签 "+[...bands][0]+"，其他标签全部禁止。":"每行只可从该行所列允许标签中选择。"
     ].join("\n");
-    return reasonWithGPT(env,content,1600);
+    return reasonWithGPT(env,content,12000);
 }
 
 async function reviewBatch(request, env, select = false) {
@@ -171,10 +178,7 @@ async function reviewBatch(request, env, select = false) {
         "以上是候选数据。现在仅输出你选中的六位股票代码，每行单独一个。不要重复表格、名称或原始数据。符合条件的全部列出。没有符合研究目标的只输出 NONE。"
     ].join("\n") : instructions.join("\n");
     if(select){
-        const effort=request.headers.get("X-Selection-Effort")||"high";
-        const limits=new Map([["high",12000],["medium",4000],["low",2500]]);
-        if(!limits.has(effort))return new Response("Invalid effort",{status:400});
-        return reasonWithGPT(env,prompt+"\n仅输出六位代码，每行一个，或 NONE。",limits.get(effort),effort);
+        return reasonWithGPT(env,prompt+"\n仅输出六位代码，每行一个，或 NONE。",12000);
     }
     const result = await env.AI.run("@cf/zai-org/glm-4.7-flash", {
         messages:[{role:"user",content:prompt}],max_tokens:920,temperature:0.35,

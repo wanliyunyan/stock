@@ -5,8 +5,14 @@ on:
   schedule:
     - cron: '0 16 * * *'
       timezone: 'Asia/Shanghai'
+    - cron: '10 8 * * *'
+      timezone: 'Asia/Shanghai'
   workflow_dispatch:
     inputs:
+      reprocess:
+        description: '用最高档重算今日旧版，保留原报告至完成'
+        type: boolean
+        default: false
       check_slot:
         description: 'Cloudflare 日期和时段，手动运行请留空'
         type: string
@@ -24,7 +30,7 @@ jobs:
   research:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 105
     steps:
       - uses: actions/checkout@v4
         with:
@@ -36,9 +42,12 @@ jobs:
       - name: 汇总全部收盘名单并分批分析
         env:
           REVIEW_KEY: ${{ secrets.REVIEW_KEY }}
+          CRON_SPEC: ${{ github.event.schedule }}
+          REPROCESS: ${{ inputs.reprocess }}
           CHECK_SLOT: ${{ inputs.check_slot }}
         run: node scripts/run_reviews.cjs
-      - name: 提交完整分析并发布
+      - name: 保存进度或发布完整分析
+        if: always() && !cancelled()
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -46,7 +55,7 @@ jobs:
           if git diff --cached --quiet; then exit 0; fi
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          git commit -m "更新全池分红成长研究"
+          git commit -m "保存最高推理档分析进度或日报"
           git pull --rebase origin main
           git push origin HEAD:main
           gh api --method POST "repos/$GITHUB_REPOSITORY/pages/builds"
