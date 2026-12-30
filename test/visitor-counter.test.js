@@ -135,6 +135,7 @@ test("GPT-OSS classifies sectors and selects stocks, without leaking non-message
     AI:{run:async(model,options)=>{
       assert.equal(model,"@cf/openai/gpt-oss-120b");
       assert.ok(options.input);
+      assert.equal(options.reasoning.effort,options.input.includes("六位代码")?"high":"low");
       return {output:[{type:"other"},{type:"message",content:[{type:"output_text",text:"test-result"}]}]};
     }}};
   for(const [route,row] of [["industry-cycle",["电力",...Array(39).fill(1)]],

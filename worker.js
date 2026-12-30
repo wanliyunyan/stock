@@ -113,12 +113,12 @@ async function dispatchStockUpdate(scheduledTime, token) {
     return slot + " dispatched " + (run.workflow_run_id || run.id || "");
 }
 
-async function reasonWithGPT(env,input,max_output_tokens) {
-    const result=await env.AI.run("@cf/openai/gpt-oss-120b",{input,reasoning:{effort:"low"},max_output_tokens});
+async function reasonWithGPT(env,input,max_output_tokens,effort="low") {
+    const result=await env.AI.run("@cf/openai/gpt-oss-120b",{input,reasoning:{effort},max_output_tokens});
     const text=result.output?.find(x=>x.type==="message")?.content?.find(x=>x.type==="output_text")?.text
         ?? result.choices?.[0]?.message?.content ?? result.response;
     if(typeof text!=='string'||result.choices?.[0]?.finish_reason==='length'||result.status==="incomplete"||!text)return new Response("Incomplete analysis",{status:502});
-    return Response.json({text,neurons:result.usage?.neurons??null,model:"@cf/openai/gpt-oss-120b"},{headers:{"Cache-Control":"no-store"}});
+    return Response.json({text,effort,neurons:result.usage?.neurons??null,model:"@cf/openai/gpt-oss-120b"},{headers:{"Cache-Control":"no-store"}});
 }
 
 async function industryCycle(request,env) {
@@ -170,7 +170,12 @@ async function reviewBatch(request, env, select = false) {
         instructions[3].replaceAll("|",","), lines,
         "以上是候选数据。现在仅输出你选中的六位股票代码，每行单独一个。不要重复表格、名称或原始数据。符合条件的全部列出。没有符合研究目标的只输出 NONE。"
     ].join("\n") : instructions.join("\n");
-    if(select)return reasonWithGPT(env,prompt+"\n仅输出六位代码，每行一个，或 NONE。",2500);
+    if(select){
+        const effort=request.headers.get("X-Selection-Effort")||"high";
+        const limits=new Map([["high",12000],["medium",4000],["low",2500]]);
+        if(!limits.has(effort))return new Response("Invalid effort",{status:400});
+        return reasonWithGPT(env,prompt+"\n仅输出六位代码，每行一个，或 NONE。",limits.get(effort),effort);
+    }
     const result = await env.AI.run("@cf/zai-org/glm-4.7-flash", {
         messages:[{role:"user",content:prompt}],max_tokens:920,temperature:0.35,
         chat_template_kwargs:{enable_thinking:false}

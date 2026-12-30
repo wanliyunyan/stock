@@ -156,3 +156,16 @@ test("only invalid positive labels get a second AI pass, never an X",async()=>{
   assert.equal(rows[0].stage,"低位开始回升");
   assert.equal(rows[1].aiLabel,"X");
 });
+
+test("selection retries incomplete output at medium and accepts an explicit empty result",async t=>{
+  const efforts=[];
+  t.mock.method(globalThis,"fetch",async (_,options)=>{
+    const effort=options.headers["X-Selection-Effort"];
+    efforts.push(effort);
+    return effort==="high"?new Response("incomplete",{status:502}):Response.json({text:"NONE",effort,neurons:10});
+  });
+  const data=await require("../scripts/run_reviews.cjs").select({items:[{...pool()[0],candidate:true}],neurons:0},"2026-12-30");
+  assert.deepEqual(efforts,["high","medium"]);
+  assert.deepEqual(data.selectionEfforts,["medium"]);
+  assert.deepEqual(data.selected,[]);
+});

@@ -70,26 +70,29 @@ async function select(data,day) {
   const rows=shortlist(data.items);
   data.shortlist=rows.map(r=>r.code);
   data.selected=[];
+  data.selectionEfforts=[];
   for(let start=0;start<rows.length;start+=128) {
     const batch=rows.slice(start,start+128);
     const result=await selectBatch(batch);
     data.selected.push(...result.codes);
+    data.selectionEfforts.push(result.effort);
     data.neurons+=result.neurons;
   }
   return data;
 }
 
 async function selectBatch(rows) {
-  for(let attempt=1;attempt<=3;attempt++) {
+  for(const effort of ["high","medium","low"]) {
     try {
       const res=await fetch("https://stock.88527712pan.workers.dev/internal/dividend-selection",{
-        method:"POST",headers:{Authorization:"Bearer "+process.env.REVIEW_KEY,"Content-Type":"application/json"},
-        body:JSON.stringify(rows.map(compact)),signal:AbortSignal.timeout(85000),redirect:"error"});
+        method:"POST",headers:{Authorization:"Bearer "+process.env.REVIEW_KEY,"Content-Type":"application/json","X-Selection-Effort":effort},
+        body:JSON.stringify(rows.map(compact)),signal:AbortSignal.timeout(effort==="high"?300000:120000),redirect:"error"});
       if(!res.ok) throw Error("AI selection HTTP "+res.status);
       const result=await res.json();
-      return {codes:picks(result.text,rows),neurons:Math.ceil(result.neurons??80)};
+      return {codes:picks(result.text,rows),effort:result.effort??"unknown",neurons:Math.ceil(result.neurons??80)};
     } catch(e) {
-      if(attempt===3) throw e;
+      if(effort==="low" || /HTTP (400|401|403|429)/.test(e.message)) throw e;
+      console.warn("选股未完成，切换推理档位",effort,e.message);
     }
   }
 }
