@@ -3,18 +3,10 @@ run-name: 休市快照 · ${{ inputs.check_slot && 'Cloudflare 补查' || github
 
 on:
   schedule:
-    # 每个休市时段首次采集后错峰检查两次，只补缺失或无效的快照。
+    # 仅保留主时间，十分钟后的漏触发检查由 Worker 负责。
     - cron: '30 11 * * 1-5'
       timezone: 'Asia/Shanghai'
-    - cron: '47 11 * * 1-5'
-      timezone: 'Asia/Shanghai'
-    - cron: '5 12 * * 1-5'
-      timezone: 'Asia/Shanghai'
     - cron: '0 15 * * 1-5'
-      timezone: 'Asia/Shanghai'
-    - cron: '17 15 * * 1-5'
-      timezone: 'Asia/Shanghai'
-    - cron: '35 15 * * 1-5'
       timezone: 'Asia/Shanghai'
   workflow_dispatch:
     inputs:
@@ -24,6 +16,7 @@ on:
         required: false
 
 permissions:
+  actions: read
   contents: write
   pages: write
 
@@ -40,11 +33,21 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: main
+      - name: 检查 GitHub 定时事件是否重复或迟到
+        id: gate
+        if: github.event_name == 'schedule'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          STOCK_CRON: ${{ github.event.schedule }}
+        run: python3 scripts/check_schedule.py
       - name: 测试页面和快照规则
+        if: steps.gate.outputs.skip != 'true'
         run: node --test
       - name: 安装浏览器驱动
+        if: steps.gate.outputs.skip != 'true'
         run: npm install --ignore-scripts --no-save --package-lock=false playwright-core@1.66.1
       - name: 获取各池全部股票的财务指标和行情
+        if: steps.gate.outputs.skip != 'true'
         id: collect
         continue-on-error: true
         shell: bash
@@ -53,6 +56,7 @@ jobs:
           CHECK_SLOT: ${{ inputs.check_slot }}
         run: node scripts/update_snapshots.cjs | tee -a "$GITHUB_STEP_SUMMARY"
       - name: 提交校验通过的快照并发布
+        if: steps.gate.outputs.skip != 'true'
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}

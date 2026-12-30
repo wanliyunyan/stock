@@ -12,14 +12,14 @@ function loadWorker(fetch = globalThis.fetch) {
   return new Function("fetch", `${executable}; return { worker, VisitorCounter };`)(fetch);
 }
 
-test("Cloudflare cron covers the nine Beijing slots and only dispatches incremental checks", async () => {
+test("Cloudflare cron covers three Beijing slots with one check ten minutes later", async () => {
   const config = JSON.parse(fs.readFileSync(path.join(__dirname, "..", "wrangler.jsonc"), "utf8"));
   const slots = config.triggers.crons.flatMap(cron => {
     const [minutes, hour, , , days] = cron.split(" ");
     return minutes.split(",").map(m => [Number(hour) + 8, Number(m), days]);
   });
-  assert.deepEqual(slots, [[8,0,"*"],[8,30,"*"],[9,0,"*"],[11,30,"1-5"],[11,47,"1-5"],
-    [12,5,"1-5"],[15,0,"1-5"],[15,17,"1-5"],[15,35,"1-5"]]);
+  assert.deepEqual(slots, [[9,0,"*"],[9,10,"*"],[11,30,"1-5"],[11,40,"1-5"],
+    [15,0,"1-5"],[15,10,"1-5"]]);
   const calls = [];
   const {worker} = loadWorker(async (url, options) => {
     assert.equal(options.headers.Authorization, "Bearer test-only");
@@ -47,15 +47,34 @@ test("no public dispatch, no weekend snapshot, no parallel dispatch and no silen
     return Response.json({workflow_runs:[{status:"queued"}]});
   });
   const env = {STOCK_ACTIONS_TOKEN:"test-only"};
-  const event = {scheduledTime: Date.UTC(2026,11,30,7,17)};
+  const event = {scheduledTime: Date.UTC(2026,11,30,7,10)};
   assert.equal((await worker.fetch(new Request("https://example.org/api/dispatch",{method:"POST"}),env)).status,404);
-  await worker.scheduled({scheduledTime:Date.UTC(2026,11,26,7,17)},env);
+  await worker.scheduled({scheduledTime:Date.UTC(2026,11,26,7,10)},env);
+  await worker.scheduled({scheduledTime:Date.UTC(2026,11,30,7,17)},env);
   await assert.rejects(worker.scheduled(event,{}), /Missing/);
   assert.equal(checks,0);
   await worker.scheduled(event,env);
   assert.equal(checks,1);
   const denied=loadWorker(async()=>new Response("denied",{status:403}));
   await assert.rejects(denied.worker.scheduled(event,env), /HTTP 403/);
+});
+
+test("ten minute check ignores lunch records but never retries a failed or cancelled close", async () => {
+  for (const conclusion of ["success", "failure", "cancelled"]) {
+    let sent = 0;
+    let created_at = "2026-12-30T03:31:00Z";
+    const {worker} = loadWorker(async (url, options) => {
+      if (options.method === "POST") { sent++; return Response.json({workflow_run_id:123}); }
+      return Response.json({workflow_runs:[{status:"completed", created_at, conclusion}]});
+    });
+    const event = {scheduledTime: Date.UTC(2026,11,30,7,10)};
+    const env = {STOCK_ACTIONS_TOKEN:"test-only"};
+    await worker.scheduled(event,env);
+    assert.equal(sent,1);
+    created_at = "2026-12-30T07:00:00Z";
+    await worker.scheduled(event,env);
+    assert.equal(sent,1);
+  }
 });
 
 test("visit endpoint increments through the Durable Object namespace", async () => {

@@ -64,9 +64,9 @@ async function dispatchStockUpdate(scheduledTime, token) {
     const day = time.toISOString().slice(0, 10);
     const minute = time.getUTCHours() * 60 + time.getUTCMinutes();
     const weekday = time.getUTCDay() % 6 !== 0;
-    const session = [480, 510, 540].includes(minute) ? "morning"
-        : weekday && [690, 707, 725].includes(minute) ? "noon"
-        : weekday && [900, 917, 935].includes(minute) ? "close" : null;
+    const session = [540, 550].includes(minute) ? "morning"
+        : weekday && [690, 700].includes(minute) ? "noon"
+        : weekday && [900, 910].includes(minute) ? "close" : null;
     if (!session) return "outside schedule";
     if (!token) throw new Error("Missing STOCK_ACTIONS_TOKEN");
     const workflow = session === "morning" ? "update-active-etf.yml" : "market-snapshots.yml";
@@ -82,7 +82,12 @@ async function dispatchStockUpdate(scheduledTime, token) {
     const list = await fetch(url + "/runs?branch=main&per_page=10", options);
     if (!list.ok) throw new Error("GitHub run check HTTP " + list.status);
     const { workflow_runs: runs } = await list.json();
-    if (runs.some(run => run.status !== "completed")) return slot + " already running";
+    // 主时间起已有记录（含排队、失败、取消）即算触发过。十分钟后仅补漏触发。
+    const start = Date.parse(day + "T00:00:00+08:00") +
+        { morning: 540, noon: 690, close: 900 }[session] * 60000;
+    if (runs.some(run => Date.parse(run.created_at) >= start || run.status !== "completed")) {
+        return slot + " already triggered";
+    }
     // 即使检查和 GitHub 自带调度恰好重叠，工作流仍串行检查 main 上的文件。
     const response = await fetch(url + "/dispatches", {
         ...options, method: "POST", headers: { ...headers, "Content-Type": "application/json" },
