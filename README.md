@@ -6,7 +6,7 @@
 
 **每天北京时间 09:00 建池，09:10 仅检查一次是否漏触发。** 建池时不按股价、估值、其他财务指标或财报披露状态剔除股票。开市时动态获取全池数据，休市时优先读取全池静态快照，再应用本地筛选条件。
 
-每天北京时间 16:00 启动全行业周期分析。 [最新行业周期日报](industry/README.md) · [历史归档](industry/) · [运行记录](https://github.com/wanliyunyan/stock/actions/workflows/industry.yml)
+每天北京时间 16:00 启动全行业周期分析。 [最新行业周期日报](industry/2026-12-31.md) · [历史归档](industry/) · [运行记录](https://github.com/wanliyunyan/stock/actions/workflows/industry.yml)
 
 ## 使用方法
 
