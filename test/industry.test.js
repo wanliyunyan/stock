@@ -47,3 +47,13 @@ test('daily allocation exhaustion stops further batches without billing rejected
  assert.equal(log.used,40)
  assert.equal(globalThis.fetch.mock.callCount(),1)
 })
+
+test('focus table sorts signals, preserves zeroes, missing values and follow-up reviews',()=>{
+ const rows=[{name:'银行',status:'顶部预警',event:'首次观察',pos:99,breadth:0},
+   {name:'煤炭/煤炭开采',status:'低位回升',event:'新增候选',pos:0,breadth:65,check:{verdict:'支持',reason:'盈利改善'}},
+   {name:'电子',status:'样本不足',event:'信号失效'}]
+ const md=report({rows:rows.map(d=>({...d,total:10,seq:[],changes:[]})),log:{used:0,errors:[]},day:'2027-01-01',period:'2026-09-30',sources:[]})
+ assert.ok(md.indexOf('🟢')<md.indexOf('🔴'))
+ assert.ok(md.includes('[煤炭](#煤炭) | 煤炭开采 | 0% | 65% | 新增候选 | 支持 · 盈利改善'))
+ assert.ok(md.includes('全行业 | — | — | 信号失效 | — |'))
+})

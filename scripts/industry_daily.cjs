@@ -78,6 +78,24 @@ function prepare(market,sources,prev,baseline=prev){
  }
  return rows
 }
+function focusTable(rows){
+ const colors={'低位回升':'🟢','低位企稳':'🟡','中位改善':'🔵','顶部预警':'🔴'}
+ const order=Object.keys(colors)
+ const rank=d=>order.includes(d.status)?order.indexOf(d.status):order.length
+ const focus=rows.filter(d=>colors[d.status]||d.event==='信号失效').sort((a,b)=>rank(a)-rank(b))
+ if(!focus.length)return '暂无候选或预警。\n'
+ const pct=n=>Number.isFinite(n)?n+'%':'—'
+ const hasCheck=focus.some(d=>d.check)
+ const lines=['| 周期信号 | 一级行业 | 二级行业 | 五年位置 | 改善占比 | 变化 |'+(hasCheck?' 模型复核 |':''),
+   '|---|---|---|---:|---:|---|'+(hasCheck?'---|':'')]
+ for(const d of focus){
+   const [parent,child]=d.name.split('/')
+   const cells=[(colors[d.status]||'⚪')+' **'+d.status+'**','['+parent+'](#'+parent+')',child||'全行业',pct(d.pos),pct(d.breadth),d.event]
+   if(hasCheck)cells.push(d.check?d.check.verdict+' · '+d.check.reason:'—')
+   lines.push('| '+cells.join(' | ')+' |')
+ }
+ return lines.join('\n')+'\n'
+}
 function report(state){
  const {day,period,rows,sources,log}=state
  const primary=rows.filter(d=>!d.name.includes('/'))
@@ -88,9 +106,7 @@ function report(state){
  md+='财报截止 '+period+'，覆盖 '+primary.reduce((s,d)=>s+d.total,0)+' 家 A 股公司，'+primary.length+' 个一级行业、'+(rows.length-primary.length)+' 个二级行业。\n\n'
  md+='Cloudflare Workers AI · '+model+'。有解读 '+done+'/'+rows.length+' 项，其中沿用 '+rows.filter(d=>d.ai&&d.ai.day!==day).length+' 项。本自动任务当日累计预算记账 '+log.used+' Neurons，未返回用量的请求按上限预留。\n\n'
  md+='## 拐点观察\n\n财报候选 '+candidates.length+' 项，含上下级重叠。连续不同报告期的盈利改善仅确认财报趋势，行业反转需结合订单、价格、库存等进一步验证。\n\n'
- const focus=rows.filter(d=>hit(d)||d.event==='信号失效'||d.status==='顶部预警')
- for(const d of focus)md+='- **'+d.name+'**　'+d.status+' · '+d.event+'。'+(d.check?'模型复核 '+d.check.verdict+'，'+d.check.reason+'。':'')+'\n'
- if(!focus.length)md+='暂无候选或预警。\n'
+ md+=focusTable(rows)
  if(log.errors.length)md+='\n> 数据提示　'+[...new Set(log.errors)].map(clean).join('；')+'。缺项保留财报判断，未完成的模型解读下次优先补齐。\n'
  md+='\n## 全行业明细\n\n五年位置、改善占比和营收变动单位为 %。单季序列从旧到新，单位为百分点。横线表示样本不足。模型支持度针对财报标签，支持承压也表示偏弱。\n'
  const f=x=>x??'—'
