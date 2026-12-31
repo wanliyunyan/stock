@@ -135,7 +135,7 @@ function focusTable(rows){
  const focus=rows.filter(d=>colors[d.status]||d.event==='信号失效').sort((a,b)=>rank(a)-rank(b))
  if(!focus.length)return '暂无候选或预警。\n'
  const hasCheck=focus.some(d=>d.check)
- const lines=['| 周期信号 | 一级行业 | 二级行业 | 行业净利率五年同期区间位置 | 改善占比 | 变化 | 信号保持率 | 经营数据核对 |'+(hasCheck?' 反向复核 |':''),
+ const lines=['| 周期信号 | 一级行业 | 二级行业 | 净利率<br>五年位置 | 改善占比 | 变化 | 信号保持率 | 经营数据核对 |'+(hasCheck?' 反向复核 |':''),
    '|---|---|---|---:|---:|---|---|---|'+(hasCheck?'---|':'')]
  for(const d of focus){
    const [parent,child]=d.name.split('/')
@@ -161,7 +161,7 @@ function report(state){
  md+='\n信号保持率表示每次剔除一家公司后，原标签保持不变的比例。低于 60% 标记样本敏感，不能当作预测准确率。经营数据由程序比对，一级行业资料只作背景。详见[计算方法](METHOD.md)。\n'
  const focus=rows.filter(d=>hit(d)||d.status==='顶部预警')
  if(focus.length){
-   md+='\n### 候选与预警的长期位置\n\n行业 | 净利率五年位置 | 净利率十年位置 | 十年历史百分位 | 十年可比公司 | 连续同比改善季数 | 保持次数 / 测试次数\n---|---:|---:|---:|---:|---:|---:\n'
+   md+='\n### 候选与预警的长期位置\n\n行业 | 净利率<br>五年位置 | 净利率<br>十年位置 | 十年历史百分位 | 十年可比公司 | 连续同比改善季数 | 保持次数 / 测试次数\n---|---:|---:|---:|---:|---:|---:\n'
    for(const d of focus)md+=[d.name,pct(d.pos),pct(d.pos10),pct(d.percentile),d.decadeCount??'—',d.improving??'—',d.kept==null?'—':d.kept+' / '+d.total].join('|')+'\n'
    md+='\n五年、十年分别使用各自的可比样本。十年百分位按当前净利率与过去九年同期比较。连续改善以最近四个单季归母利润率同比为正计，最多显示 4 季。\n'
  }
@@ -178,7 +178,7 @@ function report(state){
    const docs=sources.filter(x=>x.facts[p.name])
    for(const x of docs)md+='- ['+clean(x.title)+']('+x.url+') '+x.day+(x.cached?'（缓存）':'')+' · '+x.facts[p.name].join('，')+'\n'
    if(!docs.length)md+='暂无匹配的外部指标，仅用财报。\n'
-   md+='\n行业|初筛及变化|行业净利率五年同期区间位置|十年同期区间位置|十年百分位|连续改善季数|信号保持率|四季盈利同比差|改善占比|样本（单季/五年/总数）|营收同比|AI 复核及依据|下一步核实\n---|---|---:|---:|---:|---:|---|---|---:|---|---:|---|---\n'
+   md+='\n行业|初筛及变化|净利率<br>五年位置|净利率<br>十年位置|十年百分位|连续改善季数|信号保持率|四季盈利同比差|改善占比|样本（单季/五年/总数）|营收同比|AI 复核及依据|下一步核实\n---|---|---:|---:|---:|---:|---|---|---:|---|---:|---|---\n'
    for(const d of rows.filter(x=>x===p||x.name.startsWith(p.name+'/'))){
      const a=d.ai
      md+=[d.name.split('/').at(-1),d.status+' · '+d.event,pct(d.pos),pct(d.pos10),pct(d.percentile),f(d.improving),stability(d),d.seq.map(f).join(' → '),f(d.breadth),[d.matched,d.historical,d.total].join('/'),f(d.changes[0]),a?a.verdict+' · '+a.reason+' ('+a.day+')':'待分析',a?.next||'—'].join('|')+'\n'
