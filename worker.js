@@ -270,7 +270,10 @@ async function industryReview(request, env) {
             input, reasoning:{effort:"high"}, max_output_tokens:limit
         });
     } catch (e) {
-        return new Response("Inference unavailable", {status:/quota|neurons|429/i.test(String(e)) ? 429 : 503});
+        if (/4006|used up your daily free allocation/i.test(String(e))) {
+            return new Response("Daily allocation exhausted", {status:429});
+        }
+        return new Response("Inference unavailable", {status:/rate limit|429/i.test(String(e)) ? 429 : 503});
     }
     const text = result.output?.filter(x=>x.type==="message")
         .flatMap(x=>x.content.filter(c=>c.type==="output_text").map(c=>c.text)).join("\n") ?? "";

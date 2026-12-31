@@ -39,3 +39,11 @@ test('review preserves missing rows and ignores invalid answers',async()=>{
  assert.equal(log.calls,0)
  assert.ok(report({rows:[],log,day:'2026-12-31',period:'2026-09-30',sources:[]}).includes('9200'))
 })
+test('daily allocation exhaustion stops further batches without billing rejected requests',async t=>{
+ t.mock.method(globalThis,'fetch',async()=>new Response('Daily allocation exhausted',{status:429}))
+ const log={used:40,errors:[],calls:0}
+ await review(Array.from({length:15},(_,i)=>({name:'行业'+i,seq:[],changes:[],evidence:[]})),'2027-01-01',log,9200)
+ assert.equal(log.exhausted,true)
+ assert.equal(log.used,40)
+ assert.equal(globalThis.fetch.mock.callCount(),1)
+})

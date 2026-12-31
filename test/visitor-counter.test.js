@@ -144,3 +144,13 @@ test("industry endpoint authenticates, bounds the model request and exposes only
   assert.equal((await call('test',20000)).status,400)
   assert.deepEqual(await (await call('test',2000)).json(),{text:'1|不足|样本不足|订单',neurons:100})
 })
+test("industry quota and transient rate limit are distinct",async()=>{
+  const {worker}=loadWorker()
+  for (const [message,expected] of [['4006: daily free allocation','Daily allocation exhausted'],['429 rate limit','Inference unavailable']]){
+    const env={INDUSTRY_KEY:'test',AI:{async run(){throw Error(message)}}}
+    const res=await worker.fetch(new Request('https://example.org/internal/industry',{
+      method:'POST',headers:{Authorization:'Bearer test'},body:JSON.stringify({rows:['1 电子'],limit:2000})}),env)
+    assert.equal(res.status,429)
+    assert.equal(await res.text(),expected)
+  }
+})

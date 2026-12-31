@@ -35,6 +35,11 @@ async function review(list,day,log,budget){
        method:'POST',redirect:'error',signal:AbortSignal.timeout(360000),
        headers:{Authorization:'Bearer '+process.env.INDUSTRY_KEY,'Content-Type':'application/json'},
        body:JSON.stringify({rows:lines,limit,second})})
+     if(res.status===429&&await res.text()==='Daily allocation exhausted'){
+       log.exhausted=true
+       log.errors.push('Cloudflare 账户当日免费额度已用完，次日优先补缺')
+       return false
+     }
      if(!res.ok)throw Error('HTTP '+res.status)
      const data=await res.json()
      const n=Number(data.neurons)
@@ -78,9 +83,10 @@ function report(state){
  const primary=rows.filter(d=>!d.name.includes('/'))
  const candidates=rows.filter(hit),done=rows.filter(d=>d.ai).length
  let md='# 行业周期观察 · '+day+'\n\n[全部日报](README.md) · [财报来源](https://xuangu.eastmoney.com/) · [结构化数据]('+day+'.json)\n\n'
- if(state.trial)md+='> 首批联调，仅复核部分候选。16:00 启动全量。\n\n'
+ if(state.trial)md+='> 上午联调报告，16:00 将重新采集。\n\n'
+ if(fs.existsSync(root+'/'+day+'-brief.md'))md+='[查看前期独立试跑的 35 项 AI 解读]('+day+'-brief.md) · 与下方自动批次分开统计。\n\n'
  md+='财报截止 '+period+'，覆盖 '+primary.reduce((s,d)=>s+d.total,0)+' 家 A 股公司，'+primary.length+' 个一级行业、'+(rows.length-primary.length)+' 个二级行业。\n\n'
- md+='Cloudflare Workers AI · '+model+'。有解读 '+done+'/'+rows.length+' 项，其中沿用 '+rows.filter(d=>d.ai&&d.ai.day!==day).length+' 项。本日累计预算记账 '+log.used+' Neurons，未返回用量的请求按上限预留。\n\n'
+ md+='Cloudflare Workers AI · '+model+'。有解读 '+done+'/'+rows.length+' 项，其中沿用 '+rows.filter(d=>d.ai&&d.ai.day!==day).length+' 项。本自动任务当日累计预算记账 '+log.used+' Neurons，未返回用量的请求按上限预留。\n\n'
  md+='## 拐点观察\n\n财报候选 '+candidates.length+' 项，含上下级重叠。连续不同报告期的盈利改善仅确认财报趋势，行业反转需结合订单、价格、库存等进一步验证。\n\n'
  const focus=rows.filter(d=>hit(d)||d.event==='信号失效'||d.status==='顶部预警')
  for(const d of focus)md+='- **'+d.name+'**　'+d.status+' · '+d.event+'。'+(d.check?'模型复核 '+d.check.verdict+'，'+d.check.reason+'。':'')+'\n'
@@ -109,7 +115,7 @@ async function main(){
  const file=files.at(-1)
  const prev=file?JSON.parse(fs.readFileSync(root+'/'+file)):null
  const trial=process.env.TRIAL==='true'
- if(prev?.day===day&&(trial||(!prev.trial&&prev.rows.every(d=>d.ai)&&!prev.stale)))return
+ if(prev?.day===day&&(trial||(!prev.trial&&(prev.log.exhausted||prev.rows.every(d=>d.ai))&&!prev.stale)))return
  const prior=files.filter(f=>f.slice(0,10)<day).at(-1)
  const baseline=prior?JSON.parse(fs.readFileSync(root+'/'+prior)):null
  if(!process.env.INDUSTRY_KEY)throw Error('Missing INDUSTRY_KEY')
@@ -129,13 +135,17 @@ async function main(){
    rows=prev.rows.map(d=>({...d,event:'采集失败，沿用'}))
  }
  const state={day,period:asOf,trial,stale,log,rows,sources:stale?prev.sources:sources}
- if(!stale)await review(trial?rows.filter(hit).slice(0,5):rows,day,log,trial?1200:9200)
+ if(prev?.day===day&&prev.log.exhausted){
+   log.exhausted=true
+   log.errors.push('Cloudflare 账户当日免费额度已用完，次日优先补缺')
+ }else if(!stale)await review(trial?rows.filter(hit).slice(0,5):rows,day,log,trial?1200:9200)
  const save=(name,s)=>fs.writeFileSync(root+'/'+name,s)
  save(day+'.json',JSON.stringify(state)+'\n')
  save(day+'.md',report(state))
  const days=[...new Set([...files.map(x=>x.slice(0,10)),day])].sort().reverse()
  save('README.md','# 全行业周期日报\n\n[最新一期 · '+day+']('+day+'.md) · [指标与限制](METHOD.md)\n\n'+days.map(x=>'- ['+x+']('+x+'.md)').join('\n')+'\n')
  fs.writeFileSync('README.md',fs.readFileSync('README.md','utf8').replace(/\[最新行业周期日报\]\(industry\/[^)]+\)/,'[最新行业周期日报](industry/'+day+'.md)'))
- if(stale||(!trial&&rows.some(d=>!d.ai))||(trial&&!rows.some(d=>d.ai)))process.exitCode=1
+ if(log.exhausted)console.log('::warning::Workers AI 免费额度耗尽，已保存行业初筛和现有进度')
+ if(stale||(!log.exhausted&&rows.some(d=>!d.ai)&&(!trial||!rows.some(d=>d.ai))))process.exitCode=1
 }
 if(require.main===module)main().catch(e=>{console.error(e.message);process.exitCode=1})
