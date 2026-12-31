@@ -83,5 +83,5 @@ async function download(period,cache) {
     return {period,counts,rows:[...market.values()]};
   }finally{await browser.close();}
 }
-module.exports={download,periods};
+module.exports={download,periods,number};
 if(require.main===module) download(process.argv[2],process.argv[3]).then(m=>fs.writeFileSync(process.argv[3]+".json",JSON.stringify(m)));

@@ -4,6 +4,8 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>东方财富条件选股结果 - 静态表格</title>
+  <link rel="stylesheet" href="improving.css">
+  <script src="improving.js" defer></script>
   <style>
     :root {
       color-scheme: light;
@@ -1124,6 +1126,7 @@
           <span class="contract-hard-rule"><strong>硬性要求：</strong>当期合同负债须为近5期最大或第二大，且高于近5期平均值</span>
         </div>
         <div class="query-links">
+          <button class="source-link" type="button" id="improvingOpen">改善行业</button>
           <a class="source-link" id="sourceLink" href="#" target="_blank" rel="noreferrer">来源页面</a>
           <a class="source-link repository-link" href="https://github.com/wanliyunyan/stock" target="_blank" rel="noopener noreferrer" title="GitHub" aria-label="GitHub">
             <svg width="20" height="20" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true" focusable="false">
@@ -1335,7 +1338,13 @@
             stockPools.set(id, pool);
             option.textContent = id === "active-etf" ? pool.name : `${id} · ${pool.name}`;
             option.disabled = false;
+            if (linkedPool === id) {
+              screenMode.value = id;
+              screenMode.dispatchEvent(new Event("change"));
+              focusLinkedStock();
+            }
           }).catch(error => {
+            if (linkedPool === id) applyData(emptySource, {type:"error",error:"指定股票池加载失败，请重新选择"});
             option.textContent = `${id} · 名单加载失败`;
             console.warn("股票池加载失败", id, error);
           });
@@ -1521,12 +1530,24 @@
         window.dailyContractResult = buildDailyContract();
         return;
       }
+      const linkParams = new URLSearchParams(location.search);
+      const linkedCode = linkParams.get("stock");
+      const linkedPool = /^\d{6}$/.test(linkedCode) &&
+        ["contract", ...Object.keys(poolSizes)].includes(linkParams.get("pool")) ? linkParams.get("pool") : null;
+      function focusLinkedStock() {
+        searchInput.value = linkedCode;
+        reportDisclosureSelect.value = "all";
+        etfCountMinInput.value = "1";
+        clearNumericFilters(localNumericFilters);
+        lastDefaultRoeValue = "linked";
+        render();
+      }
       applyData(emptySource, { type: "loading", error: "" });
       loadStockPools();
       recordPageVisit();
       if (apiBaseUrl || isLocalDev) {
         clearLegacyDataCache();
-        refreshLiveData();
+        if (!linkedPool || linkedPool === "contract") refreshLiveData();
       } else {
         applyData(emptySource, { type: "error", error: "请先配置 Worker 地址，例如 ?api=https://xxx.workers.dev" });
       }
@@ -1535,6 +1556,7 @@
         ...localNumericFilters.flatMap(filter => [filter.minInput, filter.maxInput])];
       const savedFilters = new Map();
       let currentMode = screenMode.value;
+      if (linkedPool === "contract") focusLinkedStock();
       if (location.protocol !== "file:" && apiBaseUrl === defaultApiBaseUrl) {
         let lastWindow = marketWindow();
         const checkWindow = async () => {

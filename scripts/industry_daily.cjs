@@ -3,6 +3,7 @@ const crypto=require('node:crypto')
 const {download}=require('./market_panel.cjs')
 const {sectors,reportPeriod}=require('./industry_metrics.cjs')
 const {collect}=require('./industry_sources.cjs')
+const {collectStocks,stockSection}=require('./industry_stocks.cjs')
 const root='industry', model='GPT-OSS 120B · high'
 const value=x=>x??'?'
 const hit=d=>/低位回升|低位企稳|中位改善/.test(d?.status)
@@ -150,7 +151,7 @@ function report(state){
  const {day,period,rows,sources,log}=state
  const primary=rows.filter(d=>!d.name.includes('/'))
  const candidates=rows.filter(hit),done=rows.filter(d=>d.ai).length
- let md='# 行业周期观察 · '+day+'\n\n[全部日报](README.md) · [财报来源](https://xuangu.eastmoney.com/) · [结构化数据]('+day+'.json)\n\n'
+ let md='# 行业周期观察 · '+day+'\n\n[改善行业与股票池](#改善行业与股票池) · [全部日报](README.md) · [财报来源](https://xuangu.eastmoney.com/) · [结构化数据]('+day+'.json)\n\n'
  if(state.trial)md+='> 上午联调报告，16:00 将重新采集。\n\n'
  if(fs.existsSync(root+'/'+day+'-brief.md'))md+='[查看前期独立试跑的 35 项 AI 解读]('+day+'-brief.md) · 与下方自动批次分开统计。\n\n'
  md+='财报截止 '+period+'，覆盖 '+primary.reduce((s,d)=>s+d.total,0)+' 家 A 股公司，'+primary.length+' 个一级行业、'+(rows.length-primary.length)+' 个二级行业。\n\n'
@@ -165,6 +166,7 @@ function report(state){
    for(const d of focus)md+=[d.name,pct(d.pos),pct(d.pos10),pct(d.percentile),d.decadeCount??'—',d.improving??'—',d.kept==null?'—':d.kept+' / '+d.total].join('|')+'\n'
    md+='\n五年、十年分别使用各自的可比样本。十年百分位按当前净利率与过去九年同期比较。连续改善以最近四个单季归母利润率同比为正计，最多显示 4 季。\n'
  }
+ md+=stockSection(state)
  const finance=rows.filter(d=>d.finance)
  if(finance.length){
    md+='\n### 金融行业单独核对\n\n以下只描述盈利变化，不使用普通行业的顶部或底部标签。ROE 为当期加权净资产收益率，变化单位为百分点。\n\n行业 | 盈利信号 | ROE 同比差 | 归母利润变动 | 信号保持率 | 仍需核实\n---|---|---:|---:|---|---\n'
@@ -194,18 +196,20 @@ async function main(){
  const file=files.at(-1)
  const prev=file?JSON.parse(fs.readFileSync(root+'/'+file)):null
  const trial=process.env.TRIAL==='true'
- if(prev?.day===day&&(trial||(!prev.trial&&(prev.log.exhausted||prev.rows.every(d=>d.ai))&&!prev.stale)))return
+ if(prev?.day===day&&(trial||(!prev.trial&&prev.improvement&&(prev.log.exhausted||prev.rows.every(d=>d.ai))&&!prev.stale)))return
  const prior=files.filter(f=>f.slice(0,10)<day).at(-1)
  const baseline=prior?JSON.parse(fs.readFileSync(root+'/'+prior)):null
  if(!process.env.INDUSTRY_KEY)throw Error('Missing INDUSTRY_KEY')
  const log={used:prev?.day===day?prev.log.used:0,calls:0,errors:[]}
  const {results:sources,warnings}=await collect(prev?.sources,day)
  log.errors.push(...warnings)
- let rows,stale=false,asOf=period
+ let rows,improvement,stale=false,asOf=period
  try{
    const market=await download(period)
    rows=prepare(market,sources,prev,baseline)
    if(rows.filter(d=>d.status!=='样本不足').length<80)throw Error('有效样本不足')
+   try{improvement=await collectStocks(market,rows)}
+   catch{log.errors.push('个股估值采集失败，暂停发布本期股票名单')}
  }catch(e){
    if(!prev)throw e
    stale=true
@@ -213,7 +217,7 @@ async function main(){
    log.errors.push('全市场采集失败，沿用上次财报和模型解读')
    rows=prev.rows.map(d=>({...d,event:'采集失败，沿用'}))
  }
- const state={day,period:asOf,trial,stale,log,rows,sources:stale?prev.sources:sources}
+ const state={day,period:asOf,trial,stale,log,rows,improvement,sources:stale?prev.sources:sources}
  if(prev?.day===day&&prev.log.exhausted){
    log.exhausted=true
    log.errors.push('Cloudflare 账户当日免费额度已用完，次日优先补缺')
@@ -221,10 +225,11 @@ async function main(){
  const save=(name,s)=>fs.writeFileSync(root+'/'+name,s)
  save(day+'.json',JSON.stringify(state)+'\n')
  save(day+'.md',report(state))
+ save('improving.json',JSON.stringify({day,improvement})+'\n')
  const days=[...new Set([...files.map(x=>x.slice(0,10)),day])].sort().reverse()
  save('README.md','# 全行业周期日报\n\n[最新一期 · '+day+']('+day+'.md) · [指标与限制](METHOD.md)\n\n'+days.map(x=>'- ['+x+']('+x+'.md)').join('\n')+'\n')
  fs.writeFileSync('README.md',fs.readFileSync('README.md','utf8').replace(/\[最新行业周期日报\]\(industry\/[^)]+\)/,'[最新行业周期日报](industry/'+day+'.md)'))
  if(log.exhausted)console.log('::warning::Workers AI 免费额度耗尽，已保存行业初筛和现有进度')
- if(stale||(!log.exhausted&&rows.some(d=>!d.ai)&&(!trial||!rows.some(d=>d.ai))))process.exitCode=1
+ if(stale||!improvement||(!log.exhausted&&rows.some(d=>!d.ai)&&(!trial||!rows.some(d=>d.ai))))process.exitCode=1
 }
 if(require.main===module)main().catch(e=>{console.error(e.message);process.exitCode=1})
