@@ -5,7 +5,7 @@
 ## 观察范围
 
 - 通过[东方财富](https://xuangu.eastmoney.com/)读取全部 A 股的申万一级与二级分类，不限于个人股票池。使用当日分类回溯历史，有存续偏差。采用已到集中披露截止日的可比报告。1 至 4 月沿用上年三季报，5 月切换一季报，9 月切换半年报，11 月切换三季报。年报参与第四季度差分。
-- 每天检查[国家统计局](https://www.stats.gov.cn/sj/zxfb/)、[工信部](https://www.miit.gov.cn/gxsj/)与[交通运输部](https://www.mot.gov.cn/zhuanti/wuliubtbc/qingkuangtongbao_wuliu/)部分公开栏目，按报告中的日期和原文核实。网页读取失败时可沿用最近 45 天的缓存，标明来源。一级行业资料仅作为子行业背景。价格、产量和利润不等价，缺少直接指标时不推断供需。金融行业还需核对息差、资产质量、资本充足率、赔付等。
+- 每天检查[国家统计局](https://www.stats.gov.cn/sj/zxfb/)、[工信部](https://www.miit.gov.cn/gxsj/)、[上海金融部门转载的全国银行保险监管数据](https://jrj.sh.gov.cn/SCGK194/)与[交通运输部](https://www.mot.gov.cn/zhuanti/wuliubtbc/qingkuangtongbao_wuliu/)部分公开栏目，按报告中的日期和原文核实。网页读取失败时可沿用最近 45 天的缓存，标明来源。一级行业资料仅作为子行业背景。价格、产量和利润不等价，缺少直接指标时不推断供需。金融行业还需核对息差、资产质量、资本充足率、赔付等。
 - 公开资料与财报由脚本提取。Cloudflare Workers AI 使用 GPT-OSS 120B 高推理档复核。全行业每天重算，模型只重跑证据变化或缺失的行。相同输入不重复算作新确认。AI 可出现误判，尤其注意口径、数据时滞和盈利下滑与亏损的区别。
 
 ## 初筛

@@ -123,6 +123,7 @@ async function collect(previous=[],day){
    }catch(e){warnings.push(root+path+' '+e.message)}
  }
  const results=await ministry(warnings).catch(()=>{warnings.push('工信部网页读取失败');return []})
+ try{results.push(await financial())}catch{warnings.push('本次未取得全国银行保险监管数据')}
  for(const pattern of [/工业企业利润/,/社会消费品零售总额/,/流通领域重要生产资料/,/规模以上工业增加值/,/房地产市场/,/物流保通/,/采购经理指数运行/,/文化及相关.*营业收入/,/固定资产投资基本/]){
    const found=[...urls.values()].filter(x=>pattern.test(x.title)&&!/解读|司长|专家/.test(x.title)).sort((a,b)=>b.day.localeCompare(a.day))
    for(const item of found.slice(0,pattern.source.includes('物流')?3:1)){
@@ -167,4 +168,22 @@ async function ministry(warnings){
  }finally{await browser.close()}
  return docs
 }
-module.exports={collect,extract,links}
+async function financial(){
+ const host='https://jrj.sh.gov.cn'
+ const page=await read(host+'/SCGK194/')
+ for(const match of page.matchAll(/href="(\/SCGK194\/(\d{8})\/[a-f0-9]+\.html)">[\s\S]{0,450}?title="([^"]+)"/g)){
+   const [,path,day,title]=match
+   if(!/^20\d\d年.*银行业保险业主要监管指标/.test(title)||/辖内|上海/.test(title))continue
+   const url=host+path
+   const body=(await read(url)).replace(/<[^>]*>|\s|&nbsp;/g,'')
+   const facts={}
+   const bad=body.match(/不良贷款率[\d.]+%[，,]较上季末(?:上升|下降)[\d.]+个百分点/)?.[0]
+   const premium=body.match(/原保险保费收入[\d.]+万?亿元，同比(?:增长|下降)[\d.]+%/)?.[0]
+   const payout=body.match(/赔款与给付支出[\d.]+万?亿元，同比(?:增长|下降)[\d.]+%/)?.[0]
+   if(bad)facts.银行=[bad]
+   if(premium&&payout)facts.非银金融=['仅保险：'+premium+'，'+payout]
+   if(Object.keys(facts).length)return {url,day,title,facts}
+ }
+ throw Error('未找到全国监管数据')
+}
+module.exports={collect,extract,links,financial}
