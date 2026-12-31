@@ -34,7 +34,7 @@ async function review(list,day,log,budget){
      res=await fetch('https://stock.88527712pan.workers.dev/internal/industry',{
        method:'POST',redirect:'error',signal:AbortSignal.timeout(360000),
        headers:{Authorization:'Bearer '+process.env.INDUSTRY_KEY,'Content-Type':'application/json'},
-       body:JSON.stringify({rows:lines,limit})})
+       body:JSON.stringify({rows:lines,limit,second})})
      if(!res.ok)throw Error('HTTP '+res.status)
      const data=await res.json()
      const n=Number(data.neurons)
@@ -54,20 +54,21 @@ async function review(list,day,log,budget){
  for(let i=0;i<queue.length;i+=12)if(!await ask(queue.slice(i,i+12)))return
  const missing=queue.filter(d=>!d.ai)
  for(let i=0;i<missing.length;i+=5)if(!await ask(missing.slice(i,i+5)))return
- const checks=queue.filter(d=>d.ai&&(hit(d)||d.status==='顶部预警'))
+ const checks=list.filter(d=>d.ai&&!d.check&&(hit(d)||d.status==='顶部预警'))
  for(let i=0;i<checks.length;i+=5)if(!await ask(checks.slice(i,i+5),true))return
 }
-function prepare(market,sources,prev){
+function prepare(market,sources,prev,baseline=prev){
  const rows=sectors(market)
  for(const d of rows){
    const parent=d.name.split('/')[0]
    d.evidence=sources.flatMap(x=>(x.facts[parent]||[]).map(v=>x.day+' '+v))
    d.key=hash([model,market.period,row(d)])
-   const old=prev?.rows.find(x=>x.name===d.name)
-   if(old?.key===d.key&&old.ai){d.ai=old.ai;d.check=old.check}
+   const cached=prev?.rows.find(x=>x.name===d.name)
+   if(cached?.key===d.key&&cached.ai){d.ai=cached.ai;d.check=cached.check}
+   const old=baseline?.rows.find(x=>x.name===d.name)
    d.event=!old?'首次观察':hit(old)&&!hit(d)?'信号失效':!hit(old)&&hit(d)?'新增候选':
      d.status!==old.status?old.status+' → '+d.status:old.key===d.key?'沿用':'数据更新'
-   d.streak=hit(d)?(hit(old)?(old.streak||1)+Number(prev.period!==market.period):1):0
+   d.streak=hit(d)?(hit(old)?(old.streak||1)+Number(baseline.period!==market.period):1):0
    if(d.streak>=2&&d.status!=='低位企稳'&&d.seq.at(-1)>0)d.event='连续财报确认'
  }
  return rows
@@ -108,7 +109,9 @@ async function main(){
  const file=files.at(-1)
  const prev=file?JSON.parse(fs.readFileSync(root+'/'+file)):null
  const trial=process.env.TRIAL==='true'
- if(prev?.day===day&&(trial||!prev.trial)&&prev.rows.every(d=>d.ai)&&!prev.stale)return
+ if(prev?.day===day&&(trial||(!prev.trial&&prev.rows.every(d=>d.ai)&&!prev.stale)))return
+ const prior=files.filter(f=>f.slice(0,10)<day).at(-1)
+ const baseline=prior?JSON.parse(fs.readFileSync(root+'/'+prior)):null
  if(!process.env.INDUSTRY_KEY)throw Error('Missing INDUSTRY_KEY')
  const log={used:prev?.day===day?prev.log.used:0,calls:0,errors:[]}
  const {results:sources,warnings}=await collect(prev?.sources,day)
@@ -116,7 +119,7 @@ async function main(){
  let rows,stale=false,asOf=period
  try{
    const market=await download(period)
-   rows=prepare(market,sources,prev)
+   rows=prepare(market,sources,prev,baseline)
    if(rows.filter(d=>d.status!=='样本不足').length<80)throw Error('有效样本不足')
  }catch(e){
    if(!prev)throw e

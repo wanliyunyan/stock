@@ -251,7 +251,7 @@ async function industryReview(request, env) {
         request.headers.get("Authorization") !== "Bearer " + env.INDUSTRY_KEY) {
         return new Response("Forbidden", {status:403});
     }
-    const {rows, limit} = await request.json();
+    const {rows, limit, second} = await request.json();
     if (!Array.isArray(rows) || !rows.length || rows.length > 16 ||
         !rows.every(row => typeof row === "string" && row.length <= 650 && !/[\r\n]/.test(row)) ||
         !Number.isInteger(limit) || limit < 1500 || limit > 12500) {
@@ -259,6 +259,7 @@ async function industryReview(request, env) {
     }
     const input = [
         "中国行业周期复核。每行独立，只按给定资料快速判断，不输出推理过程。不得预测、荐股、编造事件或因果。行业大类数据不能直接证明子行业反转。",
+        second ? "独立反向核查。寻找能推翻初筛的证据，尤其是低基数、现金流背离、库存积压、样本太少、金融行业指标不适用等。给出最关键的反证或缺口。" : "优先核对盈利、需求和现金流方向是否一致。",
         "顺序为编号 行业 财报初筛 五年位置% 最近四个单季归母利润率同比差(百分点) 末季改善占比% 累计营收同比% 归母变动% 净利率同比差 毛利率同比差 存货同比% 资本开支同比% 经营净现金流同比% 相关公开资料。?表示缺失。金融行业注意口径。",
         "只输出每行 编号|支持/冲突/不足(选一，指是否支持财报信号)|最关键的依据与局限，中文短句，不写数字|下一项具体跟踪指标。信号不是反转确认，利润下降不等于亏损。",
         ...rows

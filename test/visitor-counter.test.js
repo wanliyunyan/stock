@@ -130,3 +130,17 @@ test("visit endpoint reports a configuration error when the Durable Object bindi
     error: "Visit counter is not configured"
   });
 });
+
+test("industry endpoint authenticates, bounds the model request and exposes only the final text",async()=>{
+  const {worker}=loadWorker()
+  const env={INDUSTRY_KEY:'test',AI:{async run(model,options){
+    assert.equal(model,'@cf/openai/gpt-oss-120b')
+    assert.equal(options.reasoning.effort,'high')
+    return {output:[{type:'message',content:[{type:'output_text',text:'1|不足|样本不足|订单'}]}],usage:{neurons:100}}
+  }}}
+  const call=(key,limit)=>worker.fetch(new Request('https://example.org/internal/industry',{
+    method:'POST',headers:{Authorization:'Bearer '+key},body:JSON.stringify({rows:['1 电子'],limit})}),env)
+  assert.equal((await call('invalid',2000)).status,403)
+  assert.equal((await call('test',20000)).status,400)
+  assert.deepEqual(await (await call('test',2000)).json(),{text:'1|不足|样本不足|订单',neurons:100})
+})
