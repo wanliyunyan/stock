@@ -1,9 +1,5 @@
 # 东方财富条件选股
 
-**[查看最新分红成长名单 · 2026-12-30](research/2026-12-30.md)** · [全行业周期判断](research/2026-12-30-industries.md) · [历史日报](research/README.md) · [分析运行记录](https://github.com/wanliyunyan/stock/actions/workflows/daily-ai.yml) <!-- daily-research -->
-
-[查看 AI 选股规则](AI_RULES.md)
-
 [打开在线选股页面](https://wanliyunyan.github.io/stock/) · [查看每日更新记录](https://github.com/wanliyunyan/stock/actions/workflows/update-active-etf.yml)
 
 从 12 个股票池中选择一个，按财报、估值、分红和现金流指标筛选股票。表格支持排序、近五期合同负债对比和日、周、月 K 线预览。

@@ -1124,7 +1124,6 @@
           <span class="contract-hard-rule"><strong>硬性要求：</strong>当期合同负债须为近5期最大或第二大，且高于近5期平均值</span>
         </div>
         <div class="query-links">
-          <a class="source-link" href="https://github.com/wanliyunyan/stock/tree/main/research" target="_blank" rel="noopener noreferrer">AI 日报</a>
           <a class="source-link" id="sourceLink" href="#" target="_blank" rel="noreferrer">来源页面</a>
           <a class="source-link repository-link" href="https://github.com/wanliyunyan/stock" target="_blank" rel="noopener noreferrer" title="GitHub" aria-label="GitHub">
             <svg width="20" height="20" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true" focusable="false">
@@ -1503,21 +1502,6 @@
         rows: []
       };
 
-      if (location.protocol === "file:" && window.generateDividendReview === true) {
-        window.marketPanel = async (parts, pageNo=1, pageSize=1000) => {
-          const q = buildEastmoneyQuery(["全部A股", ...parts, "股票代码从小到大排序"]);
-          const data = normalizeEastmoneyResponse(await requestEastmoneyOnce(q,{pageNo,pageSize}),q);
-          return {total:data.total, rows:data.rows};
-        };
-        window.reviewMetrics = async (codes, year) => {
-          const years = [year - 2, year - 1, year];
-          const q = buildEastmoneyQuery([codes.join(","), "所属申万行业", "最新报告期营业收入同比增长率",
-            "最新报告期归母净利润同比增长率", "最新报告期资产负债率",
-            ...years.flatMap(y => [y+"年股利支付率", y+"年营业收入", y+"年归母净利润"])]);
-          return normalizeEastmoneyResponse(await requestEastmoney(q), q).rows;
-        };
-        return;
-      }
       if (location.protocol === "file:" && window.generateMarketSnapshots === true) {
         window.snapshotPools = ["contract", ...Object.keys(poolSizes)];
         window.buildMarketSnapshot = buildMarketSnapshot;
@@ -3038,12 +3022,12 @@
         return Object.assign(new Error("东方财富查询频率受限"), { retryAt });
       }
 
-      async function requestEastmoneyOnce(query, pageOptions) {
+      async function requestEastmoneyOnce(query) {
         const gap = lastSearchRequestAt + searchGapMs - Date.now();
         if (gap > 0) await new Promise(resolve => window.setTimeout(resolve, gap));
         lastSearchRequestAt = Date.now();
         const controller = new AbortController();
-        const timeout = window.setTimeout(() => controller.abort(), pageOptions ? 110000 : 30000);
+        const timeout = window.setTimeout(() => controller.abort(), 30000);
         try {
           const { response, responseText } = await fetchStockApi(stockApiUrl("/api/stocks", eastmoneySearchApi), {
             method: "POST",
@@ -3052,7 +3036,7 @@
               "Accept": "application/json, text/plain, */*",
               "Content-Type": "application/json;charset=UTF-8"
             },
-            body: JSON.stringify({...buildEastmoneyRequest(query),...pageOptions}),
+            body: JSON.stringify(buildEastmoneyRequest(query)),
             signal: controller.signal
           });
           let data;
