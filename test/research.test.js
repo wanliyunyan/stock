@@ -174,6 +174,17 @@ test("highest mode never downgrades and resumes at the unfinished selection batc
   assert.deepEqual(resumed.selected,[]);
 });
 
+test("industry replies retain complete rows and retry only omissions",async()=>{
+  const sectors=["甲","乙","丙"].map((industry,i)=>({industry,stage:"待判断",level:10+i}));
+  const batches=[];
+  await require("../scripts/industry_cycle.cjs").classify(sectors,async rows=>{
+    batches.push(rows.map(s=>s.industry));
+    return {text:batches.length===1?"3|X|PI\n1|X|MP":"1|X|RF"};
+  });
+  assert.deepEqual(batches,[["甲","乙","丙"],["乙"]]);
+  assert.deepEqual(sectors.map(s=>s.evidence),["MP","RF","PI"]);
+});
+
 test("industry resume skips completed high judgments",async()=>{
   const sectors=[{industry:"一",stage:"不符合",aiLabel:"X"},{industry:"二",stage:"待判断",level:10}];
   await require("../scripts/industry_cycle.cjs").classify(sectors,async batch=>{

@@ -54,18 +54,44 @@ function accept(s,label){
   if(label==="B")return latest>=-0.5 && latest>=previous-0.2 && profit>=-5;
   return latest>0 && profit>0 && (label!=="C" || (previous>0 && s.profits.at(-2)>0));
 }
-function parseCycle(text,batch){
+function parseCycle(text,batch,partial=false){
   const answers=new Map();
   for(const line of text.trim().split("\n")){
     const m=line.replace(/\s/g,"").match(/^(\d+)\|([ABCX])\|([LMRPGIKF]{2})$/);
     if(!m||!batch[+m[1]-1]||answers.has(+m[1]))throw Error("行业分类回复无效");
     answers.set(+m[1],m);
   }
-  if(answers.size!==batch.length)throw Error("行业分类不完整");
+  if(!partial && answers.size!==batch.length)throw Error("行业分类不完整");
   return batch.map((s,i)=>{
+    if(!answers.has(i+1))return null;
     const [,,label,evidence]=answers.get(i+1);
     return {...s,aiLabel:label,evidence,stage:accept(s,label)?allowed["ABC".indexOf(label)]:"不符合"};
   });
+}
+// Retain unambiguous numbered rows. Re-number only the missing industries on the next request.
+async function classifyBatch(rows,call,recheck=false){
+  let pending=rows,neurons=0;
+  for(let pass=0;pending.length && pass<3;pass++){
+    const inputs=pending.map(s=>({...s,stage:"待判断"}));
+    const result=await call(inputs);
+    neurons+=result.neurons??80;
+    let parsed;
+    try{
+      parsed=parseCycle(result.text,inputs,true);
+    }catch(error){
+      if(pass===2)throw error;
+      continue;
+    }
+    const missing=[];
+    parsed.forEach((r,i)=>{
+      const target=pending[i];
+      if(!r)missing.push(target);
+      else Object.assign(target,r,recheck?{initialLabel:target.aiLabel}:{});
+    });
+    pending=missing;
+  }
+  if(pending.length)throw Error("行业分类不完整，待补 "+pending.length);
+  return neurons;
 }
 async function retryConflicts(sectors,call=infer){
   let neurons=0;
@@ -74,13 +100,7 @@ async function retryConflicts(sectors,call=infer){
       (s.level<=40?"AB":s.level<=60?"C":"")===keys);
     while(queue.length){
       const rows=queue.splice(0,8);
-      const inputs=rows.map(s=>({...s,stage:"待判断"}));
-      try{
-        const result=await call(inputs);
-        neurons+=result.neurons??80;
-        const revised=parseCycle(result.text,inputs);
-        revised.forEach((s,i)=>Object.assign(rows[i],s,{initialLabel:rows[i].aiLabel}));
-      }catch(e){throw e;}
+      neurons+=await classifyBatch(rows,call,true);
     }
   }
   return Math.ceil(neurons);
@@ -102,9 +122,7 @@ async function classify(sectors,call=infer) {
     while(queue.length&&!stopped){
       const batch=queue.splice(0,8);
       try{
-        const result=await call(batch);
-        const classified=parseCycle(result.text,batch);
-        classified.forEach((r,i)=>Object.assign(batch[i],r));
+        await classifyBatch(batch,call);
         console.log("行业判断待处理",queue.length);
       }catch(e){stopped=e;}
     }

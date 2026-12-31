@@ -23,7 +23,7 @@ test("Cloudflare runs research once and checks three market slots ten minutes la
   const calls = [];
   const {worker} = loadWorker(async (url, options) => {
     assert.equal(options.headers.Authorization, "Bearer test-only");
-    assert.equal(options.redirect, "error");
+    assert.equal(options.redirect, "manual");
     if (!options.method) return Response.json({workflow_runs: []});
     calls.push([url, JSON.parse(options.body)]);
     return Response.json({workflow_run_id: 123});
@@ -57,6 +57,8 @@ test("no public dispatch, no weekend snapshot, no parallel dispatch and no silen
   assert.equal(checks,1);
   const denied=loadWorker(async()=>new Response("denied",{status:403}));
   await assert.rejects(denied.worker.scheduled(event,env), /HTTP 403/);
+  const redirected=loadWorker(async()=>new Response(null,{status:302,headers:{Location:"https://example.org/"}}));
+  await assert.rejects(redirected.worker.scheduled(event,env), /HTTP 302/);
 });
 
 test("ten minute check ignores lunch records but never retries a failed or cancelled close", async () => {

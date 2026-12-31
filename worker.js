@@ -92,7 +92,8 @@ async function dispatchStockUpdate(scheduledTime, token) {
         "X-GitHub-Api-Version": "2026-03-10",
         "User-Agent": "stock-cloudflare-scheduler"
     };
-    const options = { headers, redirect: "error", cache: "no-store" };
+    // The deployed Workers runtime rejects redirect: "error". Never forward the token on a redirect.
+    const options = { headers, redirect: "manual", cache: "no-store" };
     const slot = day + "/" + session;
     const list = await fetch(url + "/runs?branch=main&per_page=10", options);
     if (!list.ok) throw new Error("GitHub run check HTTP " + list.status);
