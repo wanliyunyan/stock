@@ -19,7 +19,7 @@ test("Cloudflare cron covers three Beijing slots with one check ten minutes late
     return minutes.split(",").map(m => [Number(hour) + 8, Number(m), days]);
   });
   assert.deepEqual(slots, [[9,0,"*"],[9,10,"*"],[11,30,"1-5"],[11,40,"1-5"],
-    [15,0,"1-5"],[15,10,"1-5"]]);
+    [15,0,"1-5"],[15,10,"1-5"],[16,0,"*"],[16,10,"*"]]);
   const calls = [];
   const {worker} = loadWorker(async (url, options) => {
     assert.equal(options.headers.Authorization, "Bearer test-only");
@@ -30,8 +30,8 @@ test("Cloudflare cron covers three Beijing slots with one check ten minutes late
   });
   for (const [hour, minute] of slots) {
     await worker.scheduled({scheduledTime: Date.UTC(2026,11,30,hour-8,minute)}, {STOCK_ACTIONS_TOKEN:"test-only"});
-    const name = hour < 10 ? "update-active-etf" : "market-snapshots";
-    const session = hour < 10 ? "morning" : hour < 13 ? "noon" : "close";
+    const name = hour === 16 ? "industry" : hour < 10 ? "update-active-etf" : "market-snapshots";
+    const session = hour === 16 ? "industry" : hour < 10 ? "morning" : hour < 13 ? "noon" : "close";
     assert.deepEqual(calls.pop(), [
       "https://api.github.com/repos/wanliyunyan/stock/actions/workflows/" + name + ".yml/dispatches",
       {ref:"main", inputs:{check_slot:"2026-12-30/" + session}}

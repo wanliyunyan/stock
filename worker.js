@@ -23,6 +23,7 @@ export default {
 
     async fetch(request, env) {
         const url = new URL(request.url);
+        if (url.pathname === "/internal/industry") return industryReview(request, env);
 
         if (request.method === "OPTIONS") {
             return new Response(null, { status: 204, headers: corsHeaders() });
@@ -64,12 +65,14 @@ async function dispatchStockUpdate(scheduledTime, token) {
     const day = time.toISOString().slice(0, 10);
     const minute = time.getUTCHours() * 60 + time.getUTCMinutes();
     const weekday = time.getUTCDay() % 6 !== 0;
-    const session = [540, 550].includes(minute) ? "morning"
+    const session = [960, 970].includes(minute) ? "industry"
+        : [540, 550].includes(minute) ? "morning"
         : weekday && [690, 700].includes(minute) ? "noon"
         : weekday && [900, 910].includes(minute) ? "close" : null;
     if (!session) return "outside schedule";
     if (!token) throw new Error("Missing STOCK_ACTIONS_TOKEN");
-    const workflow = session === "morning" ? "update-active-etf.yml" : "market-snapshots.yml";
+    const workflow = session === "industry" ? "industry.yml"
+        : session === "morning" ? "update-active-etf.yml" : "market-snapshots.yml";
     const url = "https://api.github.com/repos/wanliyunyan/stock/actions/workflows/" + workflow;
     const headers = {
         Authorization: "Bearer " + token,
@@ -85,7 +88,7 @@ async function dispatchStockUpdate(scheduledTime, token) {
     const { workflow_runs: runs } = await list.json();
     // 主时间起已有记录（含排队、失败、取消）即算触发过。十分钟后仅补漏触发。
     const start = Date.parse(day + "T00:00:00+08:00") +
-        { morning: 540, noon: 690, close: 900 }[session] * 60000;
+        { industry: 960, morning: 540, noon: 690, close: 900 }[session] * 60000;
     if (runs.some(run => Date.parse(run.created_at) >= start || run.status !== "completed")) {
         return slot + " already triggered";
     }
@@ -240,4 +243,36 @@ function corsHeaders(extra = {}) {
 function cleanError(error) {
     const message = String(error && error.message ? error.message : error).replace(/\s+/g, " ");
     return message.slice(0, 160);
+}
+
+// Only the main-branch report workflow receives this independent credential.
+async function industryReview(request, env) {
+    if (request.method !== "POST" || !env.INDUSTRY_KEY ||
+        request.headers.get("Authorization") !== "Bearer " + env.INDUSTRY_KEY) {
+        return new Response("Forbidden", {status:403});
+    }
+    const {rows, limit} = await request.json();
+    if (!Array.isArray(rows) || !rows.length || rows.length > 16 ||
+        !rows.every(row => typeof row === "string" && row.length <= 650 && !/[\r\n]/.test(row)) ||
+        !Number.isInteger(limit) || limit < 1500 || limit > 12500) {
+        return new Response("Bad batch", {status:400});
+    }
+    const input = [
+        "中国行业周期复核。每行独立，只按给定资料快速判断，不输出推理过程。不得预测、荐股、编造事件或因果。行业大类数据不能直接证明子行业反转。",
+        "顺序为编号 行业 财报初筛 五年位置% 最近四个单季归母利润率同比差(百分点) 末季改善占比% 累计营收同比% 归母变动% 净利率同比差 毛利率同比差 存货同比% 资本开支同比% 经营净现金流同比% 相关公开资料。?表示缺失。金融行业注意口径。",
+        "只输出每行 编号|支持/冲突/不足(选一，指是否支持财报信号)|最关键的依据与局限，中文短句，不写数字|下一项具体跟踪指标。信号不是反转确认，利润下降不等于亏损。",
+        ...rows
+    ].join("\n");
+    let result;
+    try {
+        result = await env.AI.run("@cf/openai/gpt-oss-120b", {
+            input, reasoning:{effort:"high"}, max_output_tokens:limit
+        });
+    } catch (e) {
+        return new Response("Inference unavailable", {status:/quota|neurons|429/i.test(String(e)) ? 429 : 503});
+    }
+    const text = result.output?.filter(x=>x.type==="message")
+        .flatMap(x=>x.content.filter(c=>c.type==="output_text").map(c=>c.text)).join("\n") ?? "";
+    return Response.json({text, neurons:result.usage?.neurons, status:result.status},
+        {headers:{"Cache-Control":"no-store"}});
 }
