@@ -54,6 +54,61 @@ test('focus table sorts signals, preserves zeroes, missing values and follow-up 
    {name:'电子',status:'样本不足',event:'信号失效'}]
  const md=report({rows:rows.map(d=>({...d,total:10,seq:[],changes:[]})),log:{used:0,errors:[]},day:'2027-01-01',period:'2026-09-30',sources:[]})
  assert.ok(md.indexOf('🟢')<md.indexOf('🔴'))
- assert.ok(md.includes('[煤炭](#煤炭) | 煤炭开采 | 0% | 65% | 新增候选 | 支持 · 盈利改善'))
- assert.ok(md.includes('全行业 | — | — | 信号失效 | — |'))
+ assert.ok(md.includes('[煤炭](#煤炭) | 煤炭开采 | 0% | 65% | 新增候选 | — | — | 支持 · 盈利改善'))
+ assert.ok(md.includes('全行业 | — | — | 信号失效 | — | — | — |'))
+})
+
+function samplePanel(){
+ const r={}
+ for(let y=2017;y<=2026;y++){
+   r['XSJLL{'+y+'-09-30}']=y-2017
+   for(const [i,md] of ['03-31','06-30','09-30','12-31'].entries()){
+     r['OPERATEREVE{'+y+'-'+md+'}']=100*(i+1)
+     r['PARENT_NETPROFIT{'+y+'-'+md+'}']=y===2026?[5,9,12,15][i]:5*(i+1)
+   }
+   r['ROE_WEIGHT{'+y+'-09-30}']=y-2010
+ }
+ return Array.from({length:8},()=>({...r}))
+}
+test('a peak requires two weakening quarters and independent evidence',()=>{
+ const rows=samplePanel(),run=()=>metrics(rows,'2026-09-30','钢铁')
+ assert.equal(run().status,'高位观察')
+ for(const r of rows)Object.assign(r,{'INVENTORY{2025-09-30}':100,'INVENTORY{2026-09-30}':110})
+ assert.equal(run().status,'顶部预警')
+ assert.equal(run().stability,100)
+ assert.equal(metrics(rows,'2026-09-30','银行').status,'金融盈利分化')
+ for(const r of rows)r['PARENT_NETPROFIT{2026-06-30}']=10
+ assert.equal(run().status,'高位观察')
+})
+test('decade rank handles ties and incomplete companies separately from the five-year panel',()=>{
+ const rows=samplePanel()
+ for(const r of rows)r['XSJLL{2026-09-30}']=4
+ const m=metrics(rows,'2026-09-30')
+ assert.equal(m.pos10,50)
+ assert.equal(m.percentile,50)
+ assert.equal(m.pos,0)
+ for(const r of rows.slice(0,4))delete r['XSJLL{2017-09-30}']
+ const partial=metrics(rows,'2026-09-30')
+ assert.equal(partial.pos10,null)
+ assert.equal(partial.percentile,null)
+ assert.equal(partial.pos,0)
+})
+test('finance evidence stays scoped and warnings can contradict the earnings screen',()=>{
+ const {evidenceFor,verify}=require('../scripts/industry_daily.cjs')
+ const sources=[{day:'20261224',title:'月报',facts:{非银金融:['仅保险：保费','仅证券市场：两市日均成交']}}]
+ assert.deepEqual(evidenceFor('非银金融/证券Ⅱ',sources),['20261224 月报 仅证券市场：两市日均成交'])
+ assert.deepEqual(evidenceFor('非银金融/多元金融',sources),[])
+ assert.match(verify({status:'低位回升',changes:[1,1,1,1,0,0,-1],evidence:[]}),/经营现金流下降/)
+})
+test('new signals, conflicting indicators and possible peaks get reviewed before routine rows',async t=>{
+ const requests=[]
+ t.mock.method(globalThis,'fetch',async(_,opts)=>{
+   const {rows,second}=JSON.parse(opts.body)
+   requests.push([rows.map(x=>x.split(' ')[1]),second])
+   return Response.json({neurons:20,text:rows.map((x,i)=>(i+1)+'|不足|需要核实|订单').join('\n')})
+ })
+ const list=[{name:'常规',status:'待验证'},{name:'顶部',status:'顶部预警'},
+   {name:'分歧',validation:'存在分歧'},{name:'新增',event:'新增候选'}].map(x=>({...x,seq:[],changes:[],evidence:[]}))
+ await review(list,'2027-01-01',{used:0,errors:[],calls:0},9200)
+ assert.deepEqual(requests,[[['新增','分歧','顶部'],false],[['新增','分歧','顶部'],true],[['常规'],false]])
 })

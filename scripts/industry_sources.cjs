@@ -124,6 +124,7 @@ async function collect(previous=[],day){
  }
  const results=await ministry(warnings).catch(()=>{warnings.push('工信部网页读取失败');return []})
  try{results.push(await financial())}catch{warnings.push('本次未取得全国银行保险监管数据')}
+ try{results.push(await securities())}catch{warnings.push('本次未取得两市日均成交额')}
  for(const pattern of [/工业企业利润/,/社会消费品零售总额/,/流通领域重要生产资料/,/规模以上工业增加值/,/房地产市场/,/物流保通/,/采购经理指数运行/,/文化及相关.*营业收入/,/固定资产投资基本/]){
    const found=[...urls.values()].filter(x=>pattern.test(x.title)&&!/解读|司长|专家/.test(x.title)).sort((a,b)=>b.day.localeCompare(a.day))
    for(const item of found.slice(0,pattern.source.includes('物流')?3:1)){
@@ -180,10 +181,27 @@ async function financial(){
    const bad=body.match(/不良贷款率[\d.]+%[，,]较上季末(?:上升|下降)[\d.]+个百分点/)?.[0]
    const premium=body.match(/原保险保费收入[\d.]+万?亿元，同比(?:增长|下降)[\d.]+%/)?.[0]
    const payout=body.match(/赔款与给付支出[\d.]+万?亿元，同比(?:增长|下降)[\d.]+%/)?.[0]
-   if(bad)facts.银行=[bad]
-   if(premium&&payout)facts.非银金融=['仅保险：'+premium+'，'+payout]
+   const coverage=body.match(/拨备覆盖率(?:为)?[\d.]+%/)?.[0]
+   const spread=body.match(/净息差(?:为)?[\d.]+%/)?.[0]
+   const solvency=body.match(/平均综合偿付能力充足率(?:为)?[\d.]+%/)?.[0]
+   if(bad)facts.银行=[bad,coverage,spread].filter(Boolean)
+   if(premium&&payout)facts.非银金融=['仅保险：'+[premium,payout,solvency].filter(Boolean).join('，')]
    if(Object.keys(facts).length)return {url,day,title,facts}
  }
  throw Error('未找到全国监管数据')
 }
-module.exports={collect,extract,links,financial}
+async function securities(){
+ const host='https://jrj.wuhan.gov.cn/ynzx_57/xwzx/'
+ for(let i=0;i<8;i++){
+   const html=await read(host+(i?'index_'+i+'.shtml':''))
+   for(const m of html.matchAll(/href="(\.\/\d{6}\/t(\d{8})_\d+\.shtml)"[^>]*>[\s\S]{0,300}?<h2[^>]+title="([^"]+)"/g)){
+     if(!/债券市场托管|金融市场运行|债券托管|月末债券|央行.*债券/.test(m[3]))continue
+     const url=new URL(m[1],host).href
+     const body=(await read(url)).replace(/<[^>]*>|\s|&nbsp;/g,'').replaceAll('％','%')
+     const turnover=body.match(/20\d\d年\d+月，两市日均成交(?:额)?[\d.]+亿元，环比(?:增长|下降|上升|减少)[\d.]+%/)?.[0]
+     if(turnover)return {url,day:m[2],title:m[3],facts:{非银金融:['仅证券市场：'+turnover]}}
+   }
+ }
+ throw Error('缺少两市成交额')
+}
+module.exports={collect,extract,links,financial,securities}

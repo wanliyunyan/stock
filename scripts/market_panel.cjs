@@ -26,7 +26,8 @@ async function download(period,cache) {
     dates.slice(0,12).map(d=>d.name+"营业收入"),
     dates.slice(0,12).map(d=>d.name+"归母净利润"),
     [0,4].flatMap(i=>["经营活动产生的现金流量净额","购建固定资产、无形资产和其他长期资产支付的现金"].map(k=>dates[i].name+k)),
-    [0,4].flatMap(i=>["毛利率","存货"].map(k=>dates[i].name+k))
+    [0,4].flatMap(i=>["毛利率","存货"].map(k=>dates[i].name+k)),
+    [0,4].map(i=>dates[i].name+"净资产收益率")
   ];
   const market=new Map(),counts=[];
   try {
@@ -53,13 +54,19 @@ async function download(period,cache) {
                   pe:r.PE_DYNAMIC,pb:r.PB,...Object.fromEntries(Object.entries(r).filter(([k])=>k.includes("{")))}))};
               },[fields,no]);
               break;
-            }catch(e){if(attempt===2)throw e;console.warn(e.message.slice(0,140));}
+            }catch(e){
+              if(attempt===2&&j===5)break;
+              if(attempt===2)throw e;
+              console.warn(e.message.slice(0,140));
+            }
           }
+          if(!result)break;
           total=Number(result.total);
           for(const r of result.rows) group.set(r.code,r);
           console.log(j,no,group.size,total,Object.keys(result.rows[0]||{}).slice(5,8));
           if(group.size===total || !result.rows.length || no*3000>=total) break;
         }
+        if(j===5&&(!total||group.size!==total)){console.warn("金融 ROE 缺失");continue;}
         if(!total || group.size!==total) throw Error("全市场分页不完整 "+group.size+"/"+total);
         if(file)fs.writeFileSync(file,JSON.stringify({period,total,rows:[...group.values()]}));
       }
