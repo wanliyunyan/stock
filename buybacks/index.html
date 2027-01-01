@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>近七日回购公告 · 股票池</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#f5f7fb;color:#172c46;font:14px/1.6 system-ui,"Microsoft YaHei",sans-serif}
+main{margin:auto;max-width:1250px;padding:30px 22px}
+a{color:#2153c5;text-decoration:none}a:hover{text-decoration:underline}
+h1{font-size:28px;margin:12px 0 4px}
+p{color:#52647a;margin:5px 0 16px}
+section{background:white;border:1px solid #dde5f0;border-radius:14px;overflow:hidden;box-shadow:0 8px 22px #18315b08}
+form{padding:16px;display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+select,input{font:inherit;color:inherit;background:#fff;border:1px solid #c3d0df;border-radius:7px;height:38px;padding:0 10px;min-width:0}
+input{flex:1;min-width:150px}
+#count{display:block;padding:0 16px 12px;font-weight:600}
+.scroll{overflow:auto;max-height:66vh}
+table{width:100%;border-spacing:0;font-variant-numeric:tabular-nums;white-space:nowrap}
+th,td{padding:12px 15px;border-bottom:1px solid #e8edf5;text-align:right;background:white}
+th{background:#eef3fb;color:#354c6d;position:sticky;top:0;z-index:2;font-size:13px}
+tr>:nth-child(-n+3),tr>:last-child{text-align:left}
+tr>:first-child{position:sticky;left:0;z-index:1}th:first-child{z-index:3}
+tbody tr:hover td{background:#f5f9ff}
+td:last-child{white-space:normal;min-width:160px;max-width:240px}
+td a{margin:2px 7px 2px 0;display:inline-block;white-space:nowrap}
+strong{display:block}small{color:#687d93}
+b{background:#def6ea;color:#086344;border-radius:5px;font-size:12px;padding:3px 6px;margin-left:6px}
+footer{margin-top:14px;font-size:13px;color:#586c85}
+@media(max-width:660px){main{padding:16px 9px}form{padding:10px;gap:6px}input,select{width:calc(50% - 4px);font-size:13px}td,th{padding:9px}h1{font-size:22px}}
+</style>
+</head>
+<body>
+<main>
+<a href="../">← 返回股票池</a>
+<h1>近七日回购公告</h1>
+<p id="info">正在读取早间数据…</p>
+<section>
+<form id="filters">
+<select id="period" aria-label="时间范围"><option value="">近 7 天</option><option value="new">本日新发现</option></select>
+<select id="kind" aria-label="公告类型"><option value="">全部公告</option><option value="actual">有成交数据</option></select>
+<select id="pool" aria-label="所属股票池"><option value="">全部股票池</option></select>
+<input type="search" id="query" aria-label="查找股票" placeholder="输入股票名称或代码">
+</form>
+<div id="count" role="status"></div>
+<div class="scroll">
+<table>
+<thead><tr><th>股票</th><th>公告日期</th><th>类型</th><th>累计已回购（股）</th><th>成交区间（元）</th><th>估算均价（元）</th><th>所属股票池</th></tr></thead>
+<tbody id="list"></tbody>
+</table>
+</div>
+</section>
+<footer>“新”表示本日早查首次发现。数量与价格是公告对应方案的累计成交数据，不是当日买入量。均价按金额除以股数估算。横线表示未披露、无法唯一匹配或不适用，不代表零。点击池名可定位到对应股票。<br>公告来自巨潮资讯，成交数据来自东方财富。每日北京时间 09:00 启动建池，完成后更新。</footer>
+</main>
+<script>
+const el=id=>document.getElementById(id)
+const fmt=n=>n==null?'—':n.toLocaleString('zh-CN',{maximumFractionDigits:3})
+el('filters').onsubmit=e=>e.preventDefault()
+function show(data){
+ const {start,end,checkedAt,stockCount,rows,pools}=data
+ const today=new Date(Date.now()+8*3600000).toISOString().slice(0,10)
+ el('info').textContent=start+' 至 '+end+'　·　覆盖 '+stockCount+' 只股票　·　北京时间 '+checkedAt+' 更新'+(today!==end?'（尚未更新到今天）':'')
+ const names=new Map(pools.map(p=>[p.id,p.name]))
+ for(const p of pools)el('pool').add(new Option(p.name,p.id))
+ for(const type of new Set(rows.map(x=>x.status)))el('kind').add(new Option(type,type))
+ for(const day of [...new Set(rows.map(x=>x.day))].sort().reverse())el('period').add(new Option(day,day))
+ function render(){
+   const date=el('period').value,kind=el('kind').value,pool=el('pool').value
+   const key=el('query').value.replace(/\s/g,'').toLowerCase()
+   const visible=rows.filter(x=>(!date||(date==='new'?x.firstSeen===end:x.day===date))&&
+    (!kind||(kind==='actual'?x.shares!=null:x.status===kind))&&(!pool||x.pools.includes(pool))&&
+    (x.name+x.code).replace(/\s/g,'').toLowerCase().includes(key))
+   el('count').textContent=visible.length?'共 '+visible.length+' 条　新增 '+visible.filter(x=>x.firstSeen===end).length+' 条　有成交数据 '+visible.filter(x=>x.shares!=null).length+' 条':'当前条件下没有公告'
+   const list=el('list')
+   list.replaceChildren()
+   for(const x of visible){
+     const tr=list.insertRow()
+     const name=document.createElement('strong'),code=document.createElement('small')
+     name.textContent=x.name
+     code.textContent=x.code
+     tr.insertCell().append(name,code)
+     const dateCell=tr.insertCell()
+     dateCell.textContent=x.day
+     if(x.firstSeen===end){const flag=document.createElement('b');flag.textContent='新';dateCell.append(flag)}
+     tr.insertCell().textContent=x.status
+     tr.insertCell().textContent=fmt(x.shares)
+     tr.insertCell().textContent=x.low&&x.high?(x.low===x.high?fmt(x.low):fmt(x.low)+' – '+fmt(x.high)):x.low?'最低 '+fmt(x.low):x.high?'最高 '+fmt(x.high):'—'
+     tr.insertCell().textContent=fmt(x.avg)
+     const links=tr.insertCell()
+     for(const id of x.pools){
+       const a=document.createElement('a')
+       a.textContent=names.get(id)
+       a.href='../?'+new URLSearchParams({pool:id,stock:x.code})
+       a.target='_blank'
+       a.rel='noopener'
+       links.append(a)
+     }
+   }
+   list.parentElement.parentElement.scrollTop=0
+ }
+ el('filters').oninput=render
+ render()
+}
+fetch('latest.json',{cache:'no-store'}).then(r=>r.json()).then(show).catch(()=>{el('info').textContent='公告加载失败，请刷新页面重试。'})
+</script>
+</body>
+</html>

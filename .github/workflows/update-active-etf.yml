@@ -78,25 +78,33 @@ jobs:
           read -ra codes <<< "$INDEXES"
           python3 scripts/update_indexes.py "${codes[@]}" | tee -a "$GITHUB_STEP_SUMMARY"
 
+      - name: 查询全部股票池最近七天的回购公告和实际成交数据
+        if: steps.plan.outcome == 'success'
+        id: buybacks
+        continue-on-error: true
+        timeout-minutes: 5
+        shell: bash
+        run: node scripts/update_buybacks.cjs | tee -a "$GITHUB_STEP_SUMMARY"
+
       - name: 验证页面和筛选逻辑
-        if: steps.plan.outputs.pending == 'true'
+        if: steps.plan.outputs.pending == 'true' || steps.buybacks.outcome == 'success'
         run: |
           python3 -m unittest discover -s test -p 'test_*.py'
           node --test
 
       - name: 提交更新的预筛结果和名单
-        if: steps.plan.outputs.pending == 'true'
+        if: steps.plan.outputs.pending == 'true' || steps.buybacks.outcome == 'success'
         id: update
         shell: bash
         run: |
-          git add -- 'data/*.json'
+          git add -- 'data/*.json' buybacks/latest.json
           if git diff --cached --quiet; then
             echo "本次无数据变化。" >> "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          git commit -m "更新合同负债预筛结果、指数成分股和主动 ETF 持仓"
+          git commit -m "更新股票池和近七日回购公告"
           git push origin HEAD:main
           echo "changed=true" >> "$GITHUB_OUTPUT"
 
@@ -108,7 +116,7 @@ jobs:
         run: gh api --method POST "repos/$GITHUB_REPOSITORY/pages/builds"
 
       - name: 提示需要补查的数据
-        if: steps.contract.outcome == 'failure' || steps.etf.outcome == 'failure' || steps.indexes.outcome == 'failure'
+        if: steps.contract.outcome == 'failure' || steps.etf.outcome == 'failure' || steps.indexes.outcome == 'failure' || steps.buybacks.outcome == 'failure'
         run: |
           echo "::error::部分数据未能更新，已保留对应的历史数据。请查看失败步骤并按需手动补跑。"
           exit 1
