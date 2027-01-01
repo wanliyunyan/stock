@@ -157,3 +157,23 @@ test("snapshot job skips holidays and rejects a stale calendar",async t=>{
   assert.equal(await isTradingDay(at("2027-01-01T11:30")),false);
   await assert.rejects(isTradingDay(at("2027-01-04T11:30")),/交易日历/);
 });
+
+test("daily browser calendar survives a refresh, rolls at Beijing midnight",async()=>{
+  let now=at("2027-01-01T08:20"),requests=0;
+  const storage=new Map();
+  function page(){
+    const app=vm.createContext({Date:class extends Date{static now(){return now}},
+      localStorage:{getItem:k=>storage.get(k),setItem:(k,v)=>storage.set(k,v)},AbortSignal,defaultApiBaseUrl:"test",
+      fetch:async()=>{requests++;return Response.json({day:new Date(now+28800000).toISOString().slice(0,10),previous:"2026-12-31",trading:false})}});
+    vm.runInContext(functions,app);
+    return app;
+  }
+  await page().syncCalendar();
+  now=at("2027-01-01T23:59");
+  const app=page();
+  await app.syncCalendar();
+  assert.equal(requests,1);
+  now=at("2027-01-02T00:00");
+  await app.syncCalendar();
+  assert.equal(requests,2);
+});

@@ -12,13 +12,13 @@ function loadWorker(fetch = globalThis.fetch) {
   return new Function("fetch", `${executable}; return { worker, VisitorCounter, exchangeCalendar };`)(fetch);
 }
 
-test("Cloudflare cron covers three Beijing slots with one check ten minutes later", async () => {
+test("Beijing calendar runs before the four GitHub slots, with ten-minute checks", async () => {
   const config = JSON.parse(fs.readFileSync(path.join(__dirname, "..", "wrangler.jsonc"), "utf8"));
   const slots = config.triggers.crons.flatMap(cron => {
     const [minutes, hour, , , days] = cron.split(" ");
     return minutes.split(",").map(m => [Number(hour) + 8, Number(m), days]);
   });
-  assert.deepEqual(slots, [[9,0,"*"],[9,10,"*"],[11,30,"1-5"],[11,40,"1-5"],
+  assert.deepEqual(slots, [[8,0,"*"],[8,10,"*"],[9,0,"*"],[9,10,"*"],[11,30,"1-5"],[11,40,"1-5"],
     [15,0,"1-5"],[15,10,"1-5"],[16,0,"*"],[16,10,"*"]]);
   const calls = [];
   const {worker} = loadWorker(async (url, options) => {
@@ -31,6 +31,7 @@ test("Cloudflare cron covers three Beijing slots with one check ten minutes late
   });
   for (const [hour, minute] of slots) {
     await worker.scheduled({scheduledTime: Date.UTC(2026,11,30,hour-8,minute)}, {STOCK_ACTIONS_TOKEN:"test-only"});
+    if(hour===8){assert.equal(calls.length,0);continue}
     const name = hour === 16 ? "industry" : hour < 10 ? "update-active-etf" : "market-snapshots";
     const session = hour === 16 ? "industry" : hour < 10 ? "morning" : hour < 13 ? "noon" : "close";
     assert.deepEqual(calls.pop(), [
@@ -173,4 +174,37 @@ test("stale SSE response uses SZSE and finds the previous trading day across New
     return Response.json({data:Array.from({length:31},(_,i)=>({jyrq:month+"-"+String(i+1).padStart(2,"0"),jybz:month==="2027-01"&&i<3?"0":"1"}))});
   });
   assert.deepEqual(await exchangeCalendar("2027-01-04"),{day:"2027-01-04",previous:"2026-12-31",trading:true,source:"SZSE"});
+});
+
+test("08:00 preloads once, 08:10 and later readers share the persisted exchange day", async () => {
+  let lookups=0;
+  const {worker, VisitorCounter}=loadWorker(async () => {
+    lookups++;
+    return new Response('var systemDate_global="2027-01-01";var whetherTradeDate_global=false;var lastTradeDate_global="2026-12-31";');
+  });
+  const db=new Map();
+  const ctx={storage:{get:key=>db.get(key),put:(key,data)=>db.set(key,data)}};
+  let instance=new VisitorCounter(ctx,{});
+  const env={VISIT_COUNTER:{getByName(name){assert.equal(name,"exchange-calendar");return instance;}}};
+  await Promise.all([0,0].map(min=>worker.scheduled({scheduledTime:Date.UTC(2027,0,1,0,min)},env)));
+  assert.equal(db.get("calendar").trading,false);
+  instance=new VisitorCounter(ctx,{});
+  await worker.scheduled({scheduledTime:Date.UTC(2027,0,1,0,10)},env);
+  await worker.scheduled({scheduledTime:Date.UTC(2027,0,1,3,30)},{...env,STOCK_ACTIONS_TOKEN:"test"});
+  assert.equal(lookups,1);
+});
+
+test("failed calendar lookup stays retryable",async()=>{
+  let ready=false;
+  const {worker,VisitorCounter}=loadWorker(async()=>ready
+    ? new Response('var systemDate_global="2027-01-04";var whetherTradeDate_global=true;var lastTradeDate_global="2026-12-31";')
+    : new Response("unavailable",{status:503}));
+  const db=new Map();
+  const instance=new VisitorCounter({storage:{get:k=>db.get(k),put:(k,v)=>db.set(k,v)}},{});
+  const env={VISIT_COUNTER:{getByName:()=>instance}};
+  await assert.rejects(worker.scheduled({scheduledTime:Date.UTC(2027,0,4,0)},env));
+  assert.equal(db.size,0);
+  ready=true;
+  await worker.scheduled({scheduledTime:Date.UTC(2027,0,4,0,10)},env);
+  assert.equal(db.get("calendar").trading,true);
 });

@@ -2691,7 +2691,7 @@
         const valid = c => c?.day === day && typeof c.trading === "boolean" &&
           /^\d{4}-\d\d-\d\d$/.test(c.previous) && c.previous < day &&
           Date.parse(day) - Date.parse(c.previous) <= 31 * 86400000;
-        if (syncCalendar.day === day && Date.now() < syncCalendar.next) return;
+        if (valid(marketWindow.calendar) || (syncCalendar.day === day && Date.now() < syncCalendar.next)) return;
         if (syncCalendar.pending) return syncCalendar.pending;
         syncCalendar.pending = (async () => {
           let cached = marketWindow.calendar;
@@ -2700,9 +2700,8 @@
             if (valid(stored)) cached = stored;
           } catch { /* 允许禁用本地存储 */ }
           syncCalendar.day = day;
-          if (valid(cached) && cached.until > Date.now()) {
+          if (valid(cached)) {
             marketWindow.calendar = cached;
-            syncCalendar.next = cached.until;
             return;
           }
           try {
@@ -2712,8 +2711,7 @@
             if (!response.ok) throw Error("HTTP " + response.status);
             const data = await response.json();
             if (!valid(data)) throw Error("交易日历日期不匹配");
-            syncCalendar.next = Date.now() + 30 * 60000;
-            marketWindow.calendar = {...data, until:syncCalendar.next};
+            marketWindow.calendar = data;
             try { localStorage.setItem(key, JSON.stringify(marketWindow.calendar)); } catch {}
           } catch {
             syncCalendar.next = Date.now() + 60000;

@@ -6,6 +6,23 @@ const EASTMONEY_QUOTE_FALLBACK_API = "https://push2his.eastmoney.com/api/qt/ulis
 const VISIT_COUNTER_NAME = "site";
 
 export class VisitorCounter extends DurableObject {
+    // Separate named instance from the site counter. Share one in-flight lookup.
+    async getCalendar(day) {
+        if (this.pendingDay === day && this.pendingCalendar) return this.pendingCalendar;
+        this.pendingDay = day;
+        const lookup = (async () => {
+            const saved = await this.ctx.storage.get("calendar");
+            if (saved?.day === day) return saved;
+            const result = await exchangeCalendar(day);
+            result.checkedAt = new Date().toISOString();
+            await this.ctx.storage.put("calendar", result);
+            return result;
+        })();
+        this.pendingCalendar = lookup;
+        try { return await lookup; }
+        finally { if (this.pendingCalendar === lookup) this.pendingCalendar = null; }
+    }
+
     async increment() {
         const storedValue = await this.ctx.storage.get("count");
         const currentValue = Number.isSafeInteger(storedValue) && storedValue >= 0 ? storedValue : 0;
@@ -17,7 +34,7 @@ export class VisitorCounter extends DurableObject {
 
 export default {
     async scheduled(controller, env) {
-        const result = await dispatchStockUpdate(controller.scheduledTime, env.STOCK_ACTIONS_TOKEN);
+        const result = await dispatchStockUpdate(controller.scheduledTime, env);
         console.log("stock schedule", result);
     },
 
@@ -44,7 +61,7 @@ export default {
             if (request.method !== "GET") return methodNotAllowed(["GET"]);
             const day = new Date(Date.now()+8*3600000).toISOString().slice(0,10);
             try {
-                return jsonResponse(await exchangeCalendar(day));
+                return jsonResponse(await dailyCalendar(day, env));
             } catch {
                 return jsonResponse({day,error:"Calendar unavailable"},503);
             }
@@ -108,10 +125,20 @@ async function exchangeCalendar(day) {
 }
 
 // 只允许 Cloudflare 定时事件调用。HTTP 路由没有 GitHub 写入能力。
-async function dispatchStockUpdate(scheduledTime, token) {
+async function dailyCalendar(day, env) {
+    if (!env.VISIT_COUNTER) return exchangeCalendar(day);
+    return env.VISIT_COUNTER.getByName("exchange-calendar").getCalendar(day);
+}
+
+async function dispatchStockUpdate(scheduledTime, env) {
+    const token = env.STOCK_ACTIONS_TOKEN;
     const time = new Date(scheduledTime + 8 * 3600000);
     const day = time.toISOString().slice(0, 10);
     const minute = time.getUTCHours() * 60 + time.getUTCMinutes();
+    if (minute === 480 || minute === 490) {
+        const calendar = await dailyCalendar(day, env);
+        return day + " calendar " + (calendar.trading ? "trading" : "closed");
+    }
     const weekday = time.getUTCDay() % 6 !== 0;
     const session = [960, 970].includes(minute) ? "industry"
         : [540, 550].includes(minute) ? "morning"
@@ -120,7 +147,7 @@ async function dispatchStockUpdate(scheduledTime, token) {
     if (!session) return "outside schedule";
     if (!token) throw new Error("Missing STOCK_ACTIONS_TOKEN");
     if (session === "noon" || session === "close") {
-        const calendar = await exchangeCalendar(day).catch(()=>null);
+        const calendar = await dailyCalendar(day, env).catch(()=>null);
         if (calendar && !calendar.trading) return day + " exchange closed";
     }
     const workflow = session === "industry" ? "industry.yml"
