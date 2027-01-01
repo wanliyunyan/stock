@@ -1,5 +1,6 @@
 (() => {
   const button = document.getElementById('improvingOpen')
+  if (button.hidden) return
   const params = new URLSearchParams(location.search)
   const day = params.get('day')
   const file = /^\d{4}-\d\d-\d\d$/.test(day) ? day : 'improving'

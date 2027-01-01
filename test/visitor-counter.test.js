@@ -12,14 +12,14 @@ function loadWorker(fetch = globalThis.fetch) {
   return new Function("fetch", `${executable}; return { worker, VisitorCounter, exchangeCalendar };`)(fetch);
 }
 
-test("Beijing calendar runs before the four GitHub slots, with ten-minute checks", async () => {
+test("Beijing calendar and stock tasks stay scheduled while afternoon AI is paused", async () => {
   const config = JSON.parse(fs.readFileSync(path.join(__dirname, "..", "wrangler.jsonc"), "utf8"));
   const slots = config.triggers.crons.flatMap(cron => {
     const [minutes, hour, , , days] = cron.split(" ");
     return minutes.split(",").map(m => [Number(hour) + 8, Number(m), days]);
   });
   assert.deepEqual(slots, [[8,0,"*"],[8,10,"*"],[9,0,"*"],[9,10,"*"],[11,30,"1-5"],[11,40,"1-5"],
-    [15,0,"1-5"],[15,10,"1-5"],[16,0,"*"],[16,10,"*"]]);
+    [15,0,"1-5"],[15,10,"1-5"]]);
   const calls = [];
   const {worker} = loadWorker(async (url, options) => {
     if (url.startsWith("https://www.sse.com.cn/")) return new Response('var systemDate_global="2026-12-30";var whetherTradeDate_global=true;var lastTradeDate_global="2026-12-29";');
@@ -29,7 +29,8 @@ test("Beijing calendar runs before the four GitHub slots, with ten-minute checks
     calls.push([url, JSON.parse(options.body)]);
     return Response.json({workflow_run_id: 123});
   });
-  for (const [hour, minute] of slots) {
+  // Keep exercising the dormant dispatch handler without registering its cron.
+  for (const [hour, minute] of [...slots,[16,0],[16,10]]) {
     await worker.scheduled({scheduledTime: Date.UTC(2026,11,30,hour-8,minute)}, {STOCK_ACTIONS_TOKEN:"test-only"});
     if(hour===8){assert.equal(calls.length,0);continue}
     const name = hour === 16 ? "industry" : hour < 10 ? "update-active-etf" : "market-snapshots";
