@@ -1,0 +1,34 @@
+.phoneClose {display:none}
+.phone .page {padding:12px;min-width:0}
+.phone .eyebrow,.phone .meta-item:not(:first-child),.phone .query-rest,.phone .band-note-remote,
+.phone:not(.showFilters) .query-controls > :not(#screenMode):not(#etfProgress),
+.phone:not(.showFilters) .filter-panel,.phone.hasCards:not(.fullTable) #tableWrap,
+.phone.fullTable #phoneCards {display:none}
+.phone .app-header {gap:6px;margin-bottom:10px}
+.phone h1 {font-size:20px;line-height:1.4}
+.phone .meta-grid {display:block}
+.phone .meta-item:first-child {display:flex;align-items:center;gap:8px;background:none;border:none;padding:0}
+.phone .meta-item strong {font-size:13px;margin:0}
+.phone .query-band {display:block;padding:10px;border-radius:12px}
+.phone .query-controls,.phone .filter-grid,.phone .filter-row {display:grid;grid-template-columns:minmax(0,1fr)}
+.phone .query-links {margin:6px 0 0;flex-wrap:wrap}
+.phone #screenMode {width:100%;max-width:100%;min-width:0;height:44px;font-size:16px}
+.phone #phoneTools {display:grid;grid-template-columns:1fr 1.2fr 1fr;gap:8px;margin:10px 0}
+.phone button {height:42px;color:var(--accent)}
+.phone #phoneRefresh,.phone #refreshButton {color:white;background:var(--accent)}
+.phone .table-shell {background:none;box-shadow:none;border:none;overflow:visible}
+.phone .data-notice {white-space:normal;line-height:1.5;padding:9px 11px;max-height:92px;overflow:auto}
+#phoneCards {font-size:13px;color:var(--muted);padding:10px 0 18px}
+#phoneCards article {background:white;border:1px solid var(--line);border-radius:14px;padding:14px 12px;margin-top:10px}
+.phoneHead {display:flex;align-items:center;gap:7px}
+.phoneHead strong,.phoneHead b {font-size:17px;color:var(--text)}
+.phoneHead b {margin-left:auto;text-align:right}
+.phoneHead button {background:var(--accent-soft);border:0;min-width:48px;height:36px}
+.metrics {display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:4px;margin-top:12px;padding-top:11px;border-top:1px solid var(--line);font-size:15px;font-weight:600;color:var(--text)}
+#phoneCards small {display:block;color:var(--muted);font-size:12px;font-weight:400;margin-bottom:4px}
+#phoneCards .cell-main,#phoneCards .cell-sub {white-space:normal;overflow-wrap:anywhere}
+.phone .phoneClose {display:block;margin:0 0 6px auto}
+.phone #chartPopover {width:calc(100vw - 24px);max-height:92vh;overflow:auto;pointer-events:auto}
+.phone .chart-head {grid-template-columns:1fr}
+.phone .filter-panel,.phone .filter-grid,.phone .range-filter {min-width:0;max-width:100%}
+.phone .filter-grid .range-input {min-width:0;width:100%}

@@ -1,5 +1,7 @@
 # 东方财富条件选股
 
+[下载安卓客户端「我的股票池」1.0](https://wanliyunyan.github.io/stock/android/stock.apk) · 支持 Android 8.0 及以上。安装后联网打开，页面和数据随本站发布同步更新。底部可切换股票池、回购公告或重新加载。只有客户端本身升级时才需要重新下载安装包。
+
 [近 7 天回购公告](https://wanliyunyan.github.io/stock/buybacks/) · 每天北京时间 09:00 建池流程中更新，先更新名单再查询。范围为 12 个股票池去重后的全部股票。按[巨潮资讯](https://www.cninfo.com.cn/)公告日期和编号识别新增，按股票代码和实际回购披露日期匹配[东方财富回购数据](https://data.eastmoney.com/gphg/)。页面默认显示近七个自然日，标记当天首次发现的公告。首日只标当天公告。公司同日有多项回购且无法唯一匹配时留空。数量为对应方案累计已回购股数，价格为已成交区间，均价按累计已回购金额除以股数估算。数据不足或只有方案时不填成交数值。
 
 [打开在线选股页面](https://wanliyunyan.github.io/stock/) · [查看每日更新记录](https://github.com/wanliyunyan/stock/actions/workflows/update-active-etf.yml)

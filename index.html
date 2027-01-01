@@ -1066,6 +1066,7 @@
 
     }
   </style>
+  <link rel="stylesheet" href="mobile.css">
 </head>
 <body>
   <div class="page">
@@ -1137,6 +1138,11 @@
         </div>
       </section>
 
+      <div id="phoneTools" hidden>
+        <button id="phoneFilter" aria-expanded="false">筛选</button>
+        <button id="phoneMode">完整表格</button>
+        <button id="phoneRefresh">刷新</button>
+      </div>
       <section class="filter-panel" aria-label="指标筛选">
         <div class="band-note band-note-local">下面是本地数据筛选，只过滤已经加载到页面的数据；修改条件后，请手动点击刷新以获取筛选结果的最新行情</div>
         <div class="filter-row">
@@ -1230,6 +1236,7 @@
 
       <section class="table-shell">
         <p class="data-notice" id="dataNotice" role="status" aria-live="polite" hidden></p>
+        <div id="phoneCards" hidden></div>
         <div class="table-wrap" id="tableWrap">
           <table id="stockTable" aria-label="股票筛选结果表"></table>
           <div class="table-loading-overlay" id="tableLoadingOverlay" hidden>
@@ -1279,6 +1286,7 @@
     </div>
   </div>
 
+  <script src="mobile.js"></script>
   <script>
     (() => {
       const table = document.getElementById("stockTable");
@@ -3376,6 +3384,10 @@
           : "下面是本地数据筛选，只过滤已经加载到页面的数据；修改条件后，请手动点击刷新以获取筛选结果的最新行情";
         const filtered = getFilteredRows();
         table.innerHTML = `${renderHeader(filtered)}${renderBody(filtered)}`;
+        if (typeof window !== "undefined" && window.renderStockCards) {
+          window.renderStockCards(filtered, leafColumns, formatValue, showChartPreview, hideChartPreview,
+            numericValue, formatSignedPercent);
+        }
         updateStickyOffsets();
         setTableLoadingOverlay(dataStatus.type === "loading" && rows.length > 0);
         const notice = document.getElementById("dataNotice");
