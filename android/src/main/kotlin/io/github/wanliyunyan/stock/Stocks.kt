@@ -89,13 +89,3 @@ fun parseStock(r: JSONObject): Stock {
 
 data class Page(val rows: List<Stock>, val info: String)
 data class Notices(val rows: List<JSONObject>, val day: String, val checked: String)
-data class Candle(val date: String, val open: Float, val close: Float, val high: Float, val low: Float)
-
-fun candles(stock: Stock, period: Int): List<Candle> {
-        val url = "https://push2his.eastmoney.com/api/qt/stock/kline/get?secid=${stock.id}&klt=$period&fqt=1&end=20500101&lmt=80&fields1=f1,f2,f3,f4,f5,f6&fields2=f51,f52,f53,f54,f55,f56,f57,f58,f59,f60,f61"
-        val arr = http(url).getJSONObject("data").getJSONArray("klines")
-        return List(arr.length()) {
-            val v = arr.getString(it).split(',')
-            Candle(v[0],v[1].toFloat(),v[2].toFloat(),v[3].toFloat(),v[4].toFloat())
-        }.also { check(it.isNotEmpty()) }
-    }

@@ -17,7 +17,8 @@ private val types = listOf(
 suspend fun Market.notices(): Notices {
     val end = now().toLocalDate()
     val start = end.minusDays(6)
-    val members = pools.keys.filter { it!="contract" }.flatMap { codes(it) }.toMutableSet()
+    val lists = pools.keys.filter { it!="contract" }.associateWith { asset(it) }
+    val members = lists.flatMap { (id,list) -> codes(id,list) }.toMutableSet()
     members += query(rule).rows.filter(::passesContract).map { it.text("SECURITY_CODE") }
     val rows = linkedMapOf<String,JSONObject>()
     var received = 0
@@ -68,5 +69,6 @@ suspend fun Market.notices(): Notices {
         n.put("high",m.num("REPURPRICECAP1")?.takeIf { it>0 })
     }
     return Notices(rows.values.sortedByDescending { it.text("day") },end.toString(),
-        "$start 至 $end · 巨潮资讯"+if(ok)" / 东方财富" else " · 成交数据暂不可用")
+        "$start 至 $end · 巨潮资讯"+(if(ok)" / 东方财富" else " · 成交数据暂不可用")+
+            (if(lists.values.any { it.optBoolean("fallback") }) " · 部分名单沿用上次数据" else ""))
 }

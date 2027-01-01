@@ -14,17 +14,23 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.Offset
+
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.*
-import org.json.JSONObject
+import androidx.lifecycle.lifecycleScope
 import java.util.UUID
 
 class MainActivity : ComponentActivity() {
+    private val lists by lazy { PoolSync(this) }
+    override fun onStart() {
+        super.onStart()
+        lifecycleScope.launch { lists.sync() }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
@@ -32,9 +38,8 @@ class MainActivity : ComponentActivity() {
         val id = prefs.getString("id",null) ?: UUID.randomUUID().toString().replace("-","").also {
             prefs.edit().putString("id",it).apply()
         }
-        val market = Market(id) { pool ->
-            assets.open("$pool.json").bufferedReader().use { JSONObject(it.readText()) }
-        }
+        PoolSync.schedule(this)
+        val market = Market(id, lists::current)
         setContent {
             val colors = if (isSystemInDarkTheme()) darkColorScheme(primary=Color(0xFF98BBFF),
                 background=Color(0xFF0D1421),surface=Color(0xFF172235))
@@ -132,7 +137,7 @@ class MainActivity : ComponentActivity() {
                             FilterChip(actual,{actual=!actual},{Text("有成交数据")})
                         }
                     }
-                    if(tab==0 && page!=null) Note("筛选结果  ${visible.size} / ${rows.size} 只  ·  点击卡片查看财报和 K 线")
+                    if(tab==0 && page!=null) Note("筛选结果  ${visible.size} / ${rows.size} 只  ·  点击卡片查看财务明细")
                     if(tab==1 && notices!=null) Note("共 ${news.size} 条  ·  数量为方案累计成交股数")
                     if(!loading && error.isEmpty() && (if(tab==0) visible.isEmpty() else news.isEmpty()))
                         Text("当前条件没有结果，请调整筛选条件。",Modifier.padding(vertical=18.dp))
@@ -230,38 +235,10 @@ val green=Color(0xFF12966E)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable fun Detail(r: Stock,dismiss: ()->Unit) {
-    var period by remember { mutableIntStateOf(101) }
-    var bars by remember(period) { mutableStateOf<List<Candle>?>(null) }
-    LaunchedEffect(period) {
-        bars=withContext(Dispatchers.IO) { runCatching { candles(r,period) }.getOrDefault(emptyList()) }
-    }
     ModalBottomSheet(onDismissRequest=dismiss,sheetState=rememberModalBottomSheetState(skipPartiallyExpanded=true)) {
         Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal=20.dp).padding(bottom=32.dp)) {
             Heading(r)
             Note("东财行情  "+r.time)
-            Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-                listOf("日线","周线","月线").forEachIndexed { i,t -> FilterChip(period==101+i,{period=101+i},{Text(t)}) }
-            }
-            val values=bars.orEmpty()
-            if(values.isEmpty()) Note(if(bars==null)"正在加载前复权 K 线…" else "K 线暂不可用")
-            else {
-                val high=values.maxOf {it.high}
-                val low=values.minOf {it.low}
-                Note("前复权   最高 $high   最低 $low")
-                Canvas(Modifier.fillMaxWidth().height(185.dp).padding(vertical=10.dp)) {
-                    val step=size.width/values.size
-                    fun y(p: Float)=(high-p)/(high-low).coerceAtLeast(.01f)*size.height
-                    for(i in 0..4) drawLine(Color.Gray.copy(.23f),Offset(0f,i*size.height/4),Offset(size.width,i*size.height/4))
-                    values.forEachIndexed { i,b ->
-                        val x=step*(i+.5f)
-                        val color=if(b.close>=b.open)red else green
-                        drawLine(color,Offset(x,y(b.high)),Offset(x,y(b.low)),1.dp.toPx())
-                        val top=minOf(y(b.open),y(b.close))
-                        drawLine(color,Offset(x,top),Offset(x,maxOf(y(b.open),y(b.close),top+1f)),step*.7f)
-                    }
-                }
-                Note(values.first().date+"  —  "+values.last().date)
-            }
             Text("财务与估值",Modifier.padding(vertical=14.dp),fontSize=18.sp,fontWeight=FontWeight.Bold)
             (fields.mapIndexed { i,label -> label to r.metrics[i].fmt() }+r.details).forEach { (label,value) ->
                 Row(Modifier.fillMaxWidth().padding(vertical=6.dp),horizontalArrangement=Arrangement.SpaceBetween) {

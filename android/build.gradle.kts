@@ -15,8 +15,8 @@ android {
         applicationId = "io.github.wanliyunyan.stock"
         minSdk = 34
         targetSdk = 36
-        versionCode = 3
-        versionName = "2.0"
+        versionCode = 4
+        versionName = "2.1"
     }
     buildFeatures { compose = true }
     buildTypes {
@@ -34,6 +34,7 @@ android {
 }
 
 dependencies {
+    implementation("net.sourceforge.jexcelapi:jxl:2.6.12") { isTransitive = false }
     implementation("androidx.activity:activity-compose:1.11.0")
     implementation("androidx.compose.material3:material3:1.4.0")
     implementation("androidx.compose.foundation:foundation:1.9.3")

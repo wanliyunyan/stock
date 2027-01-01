@@ -91,14 +91,15 @@ class Market(val fingerprint: String, val asset: (String)->JSONObject) {
         return ResultSet(list,data.text("quoteTime").ifBlank { result.text("quoteTime") })
     }
 
-    fun codes(pool: String): List<String> {
-        val list = asset(pool).getJSONArray("codes")
+    fun codes(pool: String, source: JSONObject = asset(pool)): List<String> {
+        val list = source.getJSONArray("codes")
         return List(list.length()) { list.getString(it) }
     }
 
     suspend fun stocks(pool: String): Page {
         val contract = pool=="contract"
-        val members = if(contract) emptyList() else codes(pool)
+        val source = if(contract) null else asset(pool)
+        val members = if(source==null) emptyList() else codes(pool,source)
         val groups = if(contract) listOf(rule) else members.chunked(100).map { it.joinToString(",")+";" }
         val stocks = mutableListOf<Stock>()
         val times = mutableListOf<String>()
@@ -136,7 +137,8 @@ class Market(val fingerprint: String, val asset: (String)->JSONObject) {
             if(groups.size>1) delay(350)
         }
         val stamp = times.minOrNull() ?: "时间未返回"
-        val info = "东财行情 · $stamp" + (if(contract) "" else "\n成分名单 · "+asset(pool).text("date")) +
+        val info = "东财行情 · $stamp" + (if(source==null) "" else "\n成分名单 · "+source.text("date")) +
+            (if(source?.optBoolean("fallback")==true) "（更新失败，沿用上次名单）" else "") +
             (if(missed>0) "\n$missed 只缺少现金流记录" else "")
         return Page(stocks,info)
     }
