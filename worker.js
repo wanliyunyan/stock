@@ -33,11 +33,21 @@ export default {
             return jsonResponse(
                 {
                     ok: true,
-                    routes: ["/api/stocks", "/api/quotes", "/api/visits"],
+                    routes: ["/api/stocks", "/api/quotes", "/api/visits", "/api/trading-calendar"],
                     note: "Use this Worker as the API base for the GitHub Pages frontend."
                 },
                 200
             );
+        }
+
+        if (url.pathname === "/api/trading-calendar") {
+            if (request.method !== "GET") return methodNotAllowed(["GET"]);
+            const day = new Date(Date.now()+8*3600000).toISOString().slice(0,10);
+            try {
+                return jsonResponse(await exchangeCalendar(day));
+            } catch {
+                return jsonResponse({day,error:"Calendar unavailable"},503);
+            }
         }
 
         if (url.pathname === "/api/stocks") {
@@ -59,6 +69,44 @@ export default {
     }
 };
 
+// The SSE response is JS text. Read only the named scalars, never evaluate it.
+async function exchangeCalendar(day) {
+    const options = () => ({
+        redirect:"manual", signal:AbortSignal.timeout(3500),
+        cf:{cacheEverything:true,cacheTtlByStatus:{"200-299":300,"400-599":0}}
+    });
+    try {
+        const res = await fetch("https://www.sse.com.cn/js/common/systemDate_global.js", options());
+        if (!res.ok) throw Error("SSE HTTP " + res.status);
+        const text = await res.text();
+        const date = text.match(/\bvar\s+systemDate_global\s*=\s*["']([\d-]{10})["']/)?.[1];
+        const flag = text.match(/\bvar\s+whetherTradeDate_global\s*=\s*(true|false)\b/)?.[1];
+        const previous = text.match(/\bvar\s+lastTradeDate_global\s*=\s*["'](\d{4}-\d\d-\d\d)["']/)?.[1];
+        if (date === day && flag && previous < day && Date.parse(day)-Date.parse(previous)<=31*86400000) {
+            return {day,trading:flag==="true",previous,source:"SSE"};
+        }
+    } catch { /* Cross-check against the Shenzhen monthly calendar below. */ }
+    const month = day.slice(0,7);
+    async function load(key) {
+        const res = await fetch("https://www.szse.cn/api/report/exchange/onepersistenthour/monthList?month="+key,options());
+        if (!res.ok) throw Error("SZSE HTTP " + res.status);
+        const rows = (await res.json()).data;
+        const count = new Date(Date.parse(key+"-01")+32*86400000);
+        count.setUTCDate(0);
+        if (!Array.isArray(rows) || rows.length!==count.getUTCDate() ||
+            !rows.every((r,i)=>r.jyrq===key+"-"+String(i+1).padStart(2,"0") && ["0","1"].includes(String(r.jybz)))) {
+            throw Error("Invalid monthly calendar");
+        }
+        return rows;
+    }
+    const rows = await load(month);
+    const trading = String(rows.find(r=>r.jyrq===day).jybz)==="1";
+    const prior = rows => rows.filter(r=>r.jyrq<day && String(r.jybz)==="1").at(-1)?.jyrq;
+    const previous = prior(rows) || prior(await load(new Date(Date.parse(month+"-01")-86400000).toISOString().slice(0,7)));
+    if (!previous) throw Error("Missing prior trading day");
+    return {day,trading,previous,source:"SZSE"};
+}
+
 // 只允许 Cloudflare 定时事件调用。HTTP 路由没有 GitHub 写入能力。
 async function dispatchStockUpdate(scheduledTime, token) {
     const time = new Date(scheduledTime + 8 * 3600000);
@@ -71,6 +119,10 @@ async function dispatchStockUpdate(scheduledTime, token) {
         : weekday && [900, 910].includes(minute) ? "close" : null;
     if (!session) return "outside schedule";
     if (!token) throw new Error("Missing STOCK_ACTIONS_TOKEN");
+    if (session === "noon" || session === "close") {
+        const calendar = await exchangeCalendar(day).catch(()=>null);
+        if (calendar && !calendar.trading) return day + " exchange closed";
+    }
     const workflow = session === "industry" ? "industry.yml"
         : session === "morning" ? "update-active-etf.yml" : "market-snapshots.yml";
     const url = "https://api.github.com/repos/wanliyunyan/stock/actions/workflows/" + workflow;

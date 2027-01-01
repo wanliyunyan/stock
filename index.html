@@ -1543,33 +1543,34 @@
         render();
       }
       applyData(emptySource, { type: "loading", error: "" });
-      loadStockPools();
       recordPageVisit();
-      if (apiBaseUrl || isLocalDev || isBeijingWeekend()) {
-        clearLegacyDataCache();
-        if (!linkedPool || linkedPool === "contract") refreshLiveData();
-      } else {
-        applyData(emptySource, { type: "error", error: "请先配置 Worker 地址，例如 ?api=https://xxx.workers.dev" });
-      }
 
       const localInputs = [searchInput, reportDisclosureSelect,
         ...localNumericFilters.flatMap(filter => [filter.minInput, filter.maxInput])];
       const savedFilters = new Map();
       let currentMode = screenMode.value;
       if (linkedPool === "contract") focusLinkedStock();
-      {
+      syncCalendar().then(() => {
+        loadStockPools();
+        if (apiBaseUrl || isLocalDev || isExchangeClosedDay()) {
+          clearLegacyDataCache();
+          if (!linkedPool || linkedPool === "contract") refreshLiveData();
+        } else {
+          applyData(emptySource, { type: "error", error: "请先配置 Worker 地址，例如 ?api=https://xxx.workers.dev" });
+        }
         let lastWindow = marketWindow();
-        let weekend = isBeijingWeekend();
+        let closedDay = isExchangeClosedDay();
         const checkWindow = async () => {
           if (document.hidden) return;
+          await syncCalendar();
           const current = marketWindow();
-          const nextWeekend = isBeijingWeekend();
-          const switched = weekend !== nextWeekend;
-          weekend = nextWeekend;
-          if (!switched && !weekend && (location.protocol === "file:" || apiBaseUrl !== defaultApiBaseUrl)) return;
+          const nextClosedDay = isExchangeClosedDay();
+          const switched = closedDay !== nextClosedDay;
+          closedDay = nextClosedDay;
+          if (!switched && !closedDay && (location.protocol === "file:" || apiBaseUrl !== defaultApiBaseUrl)) return;
           if (switched || lastWindow !== current) {
             lastWindow = current;
-            if (weekend) applyData(emptySource, {type:"loading", error:""});
+            if (closedDay) applyData(emptySource, {type:"loading", error:""});
             requestLiveUpdate(true);
           } else if (current && !liveInFlight && snapshotRetryAt && Date.now() >= snapshotRetryAt) {
             const id = liveRequestId;
@@ -1579,7 +1580,7 @@
         };
         window.setInterval(checkWindow, 15000);
         document.addEventListener("visibilitychange", checkWindow);
-      }
+      });
       screenMode.addEventListener("change", () => {
         savedFilters.set(currentMode, localInputs.map(input => input.value));
         currentMode = screenMode.value;
@@ -2608,15 +2609,15 @@
         };
         applyData(markPreviousPriceData(activeSource), { type: "loading", error: "" });
         try {
-          const weekend = isBeijingWeekend();
-          const snapshot = (weekend || preferDailyContract) && await readMarketSnapshot(query);
+          const closedDay = isExchangeClosedDay();
+          const snapshot = (closedDay || preferDailyContract) && await readMarketSnapshot(query);
           if (!isCurrent()) return;
           if (snapshot) {
             applyData(snapshot, { type: "live", error: "" });
             return;
           }
-          if (weekend || isBeijingWeekend()) {
-            throw new Error("周末未找到可用的收盘静态快照，请稍后重试");
+          if (closedDay || isExchangeClosedDay()) {
+            throw new Error("休市日未找到可用的收盘静态快照，请稍后重试");
           }
           const liveSource = await fetchLiveSource(query, supplementalQueries, isCurrent);
           if (!isCurrent()) return;
@@ -2684,18 +2685,61 @@
           contractSampleRows(source).length === codes.length;
       }
 
-      function isBeijingWeekend(now = Date.now()) {
-        return new Date(now + 8 * 3600000).getUTCDay() % 6 === 0;
+      async function syncCalendar() {
+        const day = new Date(Date.now() + 8 * 3600000).toISOString().slice(0,10);
+        const key = "stock.exchangeCalendar";
+        const valid = c => c?.day === day && typeof c.trading === "boolean" &&
+          /^\d{4}-\d\d-\d\d$/.test(c.previous) && c.previous < day &&
+          Date.parse(day) - Date.parse(c.previous) <= 31 * 86400000;
+        if (syncCalendar.day === day && Date.now() < syncCalendar.next) return;
+        if (syncCalendar.pending) return syncCalendar.pending;
+        syncCalendar.pending = (async () => {
+          let cached = marketWindow.calendar;
+          try {
+            const stored = JSON.parse(localStorage.getItem(key));
+            if (valid(stored)) cached = stored;
+          } catch { /* 允许禁用本地存储 */ }
+          syncCalendar.day = day;
+          if (valid(cached) && cached.until > Date.now()) {
+            marketWindow.calendar = cached;
+            syncCalendar.next = cached.until;
+            return;
+          }
+          try {
+            const response = await fetch(defaultApiBaseUrl + "/api/trading-calendar", {
+              cache:"no-store", signal:AbortSignal.timeout(8500)
+            });
+            if (!response.ok) throw Error("HTTP " + response.status);
+            const data = await response.json();
+            if (!valid(data)) throw Error("交易日历日期不匹配");
+            syncCalendar.next = Date.now() + 30 * 60000;
+            marketWindow.calendar = {...data, until:syncCalendar.next};
+            try { localStorage.setItem(key, JSON.stringify(marketWindow.calendar)); } catch {}
+          } catch {
+            syncCalendar.next = Date.now() + 60000;
+            marketWindow.calendar = valid(cached) ? cached : {day,trading:false,source:"unavailable"};
+          }
+        })();
+        try { await syncCalendar.pending; } finally { syncCalendar.pending = null; }
+      }
+
+      function isExchangeClosedDay(now = Date.now()) {
+        const date = new Date(now + 8 * 3600000);
+        const calendar = marketWindow.calendar;
+        if (calendar?.day === date.toISOString().slice(0,10)) return !calendar.trading;
+        return date.getUTCDay() % 6 === 0;
       }
 
       // 返回北京时间对应的快照目录和交易日。空字符串表示动态查询。
       function marketWindow(now = Date.now()) {
         const date = new Date(now + 8 * 3600000);
         const minutes = date.getUTCHours() * 60 + date.getUTCMinutes();
-        if (date.getUTCDay() % 6 !== 0 && minutes >= 555) {
+        if (!isExchangeClosedDay(now) && minutes >= 555) {
           if (minutes < 690 || (minutes >= 780 && minutes < 900)) return "";
           if (minutes < 780) return "noon/" + date.toISOString().slice(0, 10);
         } else {
+          const calendar = marketWindow.calendar;
+          if (calendar?.day === date.toISOString().slice(0,10) && calendar.previous) return "close/" + calendar.previous;
           do { date.setUTCDate(date.getUTCDate() - 1); } while (date.getUTCDay() % 6 === 0);
         }
         return "close/" + date.toISOString().slice(0, 10);
@@ -2720,8 +2764,8 @@
 
       async function readMarketSnapshot(query) {
         const slot = marketWindow();
-        const weekend = isBeijingWeekend();
-        if (!slot || (!weekend && (location.protocol === "file:" || apiBaseUrl !== defaultApiBaseUrl))) return null;
+        const closedDay = isExchangeClosedDay();
+        if (!slot || (!closedDay && (location.protocol === "file:" || apiBaseUrl !== defaultApiBaseUrl))) return null;
         const index = selectedIndex();
         const [session, date] = slot.split("/");
         snapshotRetryAt = Date.now() + 120000;
@@ -2731,7 +2775,7 @@
           const response = await fetch(url, { cache: "no-store", signal: AbortSignal.timeout(12000) });
           if (!response.ok) return null;
           const data = await response.json();
-          if (weekend && isBeijingWeekend()) {
+          if (closedDay && isExchangeClosedDay()) {
             // 周五休市或任务漏跑时，按文件的真实日期校验最近成功保存的收盘快照。
             const savedDate = data.snapshotAt?.slice(0, 10);
             if (!/^\d{4}-\d\d-\d\d$/.test(savedDate) || savedDate > date) return null;
@@ -3314,22 +3358,22 @@
 
       function render() {
         setFilterLoading(dataStatus.type === "loading");
-        const weekend = isBeijingWeekend();
+        const closedDay = isExchangeClosedDay();
         for (const filter of liveNumericFilters) {
           for (const input of [filter.minInput, filter.maxInput]) {
             if (!input) continue;
-            if (weekend && !input.readOnly) {
+            if (closedDay && !input.readOnly) {
               input.dataset.weekdayValue = input.value;
               input.value = input.defaultValue;
-            } else if (!weekend && input.dataset.weekdayValue !== undefined) {
+            } else if (!closedDay && input.dataset.weekdayValue !== undefined) {
               input.value = input.dataset.weekdayValue;
               delete input.dataset.weekdayValue;
             }
-            input.readOnly = weekend;
+            input.readOnly = closedDay;
           }
         }
-        document.querySelector(".band-note-local").textContent = weekend
-          ? "周末仅使用收盘静态快照，合同负债建池条件固定。下方筛选在本地完成，刷新只重新读取快照。"
+        document.querySelector(".band-note-local").textContent = closedDay
+          ? "休市日仅使用收盘静态快照，合同负债建池条件固定。下方筛选在本地完成，刷新只重新读取快照。"
           : "下面是本地数据筛选，只过滤已经加载到页面的数据；修改条件后，请手动点击刷新以获取筛选结果的最新行情";
         const filtered = getFilteredRows();
         table.innerHTML = `${renderHeader(filtered)}${renderBody(filtered)}`;
@@ -3338,9 +3382,16 @@
         const notice = document.getElementById("dataNotice");
         const previousQuery = activeSource.query && activeSource.query !== buildLiveQuery();
         const messages = [];
+        const calendar = marketWindow.calendar;
+        if (calendar?.source === "unavailable") {
+          messages.push("交易日历暂不可用，先显示最近收盘快照，稍后自动重试。");
+        } else if (calendar?.source) {
+          messages.push((calendar.source === "SSE" ? "上交所" : "深交所") + "日历 · " + calendar.day +
+            (closedDay ? " 休市" : " 交易日"));
+        }
         if (activeSource.snapshotAt) {
           messages.push(`北京时间 ${activeSource.snapshotAt} 生成的${activeSource.session === "noon" ? "午盘" : "收盘"}静态快照。` +
-            (weekend ? "周末只读取静态数据。" : "点击“刷新”可实时查询。"));
+            (closedDay ? "休市日只读取静态数据。" : "点击“刷新”可实时查询。"));
         }
         if (activeSource.screenedAt) {
           messages.push(`北京时间 ${activeSource.screenedAt} 按合同负债选出 ${activeSource.rows.length} 只样本，财务条件仅用于页面筛选。`);
@@ -3355,7 +3406,7 @@
         if (rows.some(row => row.stalePriceKeys?.some(key => !realtimeQuoteKeys.includes(key) && !["CHG", "PCHG"].includes(key)))) {
           messages.push("部分股息率、估值分位或区间涨跌幅仍为上次数据，已在对应数值旁标记。");
         }
-        if (previousQuery) messages.push(weekend ? "最新名单与收盘快照不同，按快照中的成分展示。" : "当前显示上次查询结果，新筛选条件尚未加载成功。");
+        if (previousQuery) messages.push(closedDay ? "最新名单与收盘快照不同，按快照中的成分展示。" : "当前显示上次查询结果，新筛选条件尚未加载成功。");
         else if (dataStatus.error && rows.length) messages.push("暂时保留已加载结果，财务数据可能未更新。");
         if (dataStatus.retryAt) messages.push(`可在 ${new Date(dataStatus.retryAt).toLocaleTimeString("zh-CN", { hour12: false })} 后手动刷新页面重试。`);
         else if (dataStatus.error) messages.push("可手动刷新页面重试。");

@@ -26,9 +26,24 @@ function readExisting(file) {
   }
 }
 
+async function isTradingDay(now) {
+  const day = new Date(now + 8 * 3600000).toISOString().slice(0, 10);
+  const response = await fetch("https://stock.88527712pan.workers.dev/api/trading-calendar", {
+    redirect: "error", signal: AbortSignal.timeout(12000)
+  });
+  if (!response.ok) throw Error("交易日历暂不可用，保留原快照 HTTP " + response.status);
+  const result = await response.json();
+  if (result.day !== day || typeof result.trading !== "boolean") throw Error("交易日历日期或标记无效，保留原快照");
+  return result.trading;
+}
+
 async function main() {
   const cron = process.env.SNAPSHOT_CRON;
   const now = Date.now();
+  if (!await isTradingDay(now)) {
+    console.log("- 交易所休市，跳过行情采集，保留上次快照");
+    return;
+  }
   const session = snapshotSession(now, cron);
   const slot = process.env.CHECK_SLOT;
   if (slot && slot !== new Date(now + 8 * 3600000).toISOString().slice(0, 10) + "/" + session) {
@@ -71,7 +86,7 @@ async function main() {
   if (failures.length) throw new Error("快照未全部完成：" + failures.join("、"));
 }
 
-module.exports = { snapshotSession };
+module.exports = { snapshotSession, isTradingDay };
 
 if (require.main === module) main().catch(error => {
   console.error(error);

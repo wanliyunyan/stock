@@ -135,7 +135,25 @@ test("weekend first load and manual refresh use the last saved close even after 
     for (const response of [{ok:false},{ok:true,json:async()=>({...saved,indexCode:"wrong"})},
       {ok:true,json:async()=>({...saved,snapshotAt:"2027-01-04 15:03:00"})}]) {
       app.fetch=async()=>response;
-      await assert.rejects(app.refreshLiveData(),/周末未找到/);
+      await assert.rejects(app.refreshLiveData(),/休市日未找到/);
     }
   }
+});
+
+test("holiday, long break and trading windows use the exchange calendar",()=>{
+  const app=vm.createContext({});
+  vm.runInContext(functions,app);
+  app.marketWindow.calendar={day:"2027-02-08",trading:false,previous:"2027-02-04"};
+  assert.equal(app.marketWindow(at("2027-02-08T10:30")),"close/2027-02-04");
+  app.marketWindow.calendar={day:"2027-02-15",trading:true,previous:"2027-02-04"};
+  for(const [time,expected] of [["09:14","close/2027-02-04"],["09:15",""],["11:30","noon/2027-02-15"],["13:00",""],["15:00","close/2027-02-15"]]){
+    assert.equal(app.marketWindow(at("2027-02-15T"+time)),expected);
+  }
+});
+
+test("snapshot job skips holidays and rejects a stale calendar",async t=>{
+  const {isTradingDay}=require("../scripts/update_snapshots.cjs");
+  t.mock.method(globalThis,"fetch",async()=>Response.json({day:"2027-01-01",trading:false}));
+  assert.equal(await isTradingDay(at("2027-01-01T11:30")),false);
+  await assert.rejects(isTradingDay(at("2027-01-04T11:30")),/交易日历/);
 });

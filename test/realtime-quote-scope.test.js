@@ -49,7 +49,7 @@ test("refresh includes stocks outside the previous price thresholds", async () =
   const context = {
     liveInFlight: false,
     preferDailyContract: false,
-    isBeijingWeekend: () => false,
+    isExchangeClosedDay: () => false,
     livePending: false,
     liveRequestId: 0,
     activeSource: { query: "old", rows: [] },

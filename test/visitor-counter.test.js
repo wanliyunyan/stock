@@ -9,7 +9,7 @@ function loadWorker(fetch = globalThis.fetch) {
     .replace('import { DurableObject } from "cloudflare:workers";', "class DurableObject { constructor(ctx, env) { this.ctx = ctx; this.env = env; } }")
     .replace("export class VisitorCounter", "class VisitorCounter")
     .replace("export default", "const worker =");
-  return new Function("fetch", `${executable}; return { worker, VisitorCounter };`)(fetch);
+  return new Function("fetch", `${executable}; return { worker, VisitorCounter, exchangeCalendar };`)(fetch);
 }
 
 test("Cloudflare cron covers three Beijing slots with one check ten minutes later", async () => {
@@ -22,6 +22,7 @@ test("Cloudflare cron covers three Beijing slots with one check ten minutes late
     [15,0,"1-5"],[15,10,"1-5"],[16,0,"*"],[16,10,"*"]]);
   const calls = [];
   const {worker} = loadWorker(async (url, options) => {
+    if (url.startsWith("https://www.sse.com.cn/")) return new Response('var systemDate_global="2026-12-30";var whetherTradeDate_global=true;var lastTradeDate_global="2026-12-29";');
     assert.equal(options.headers.Authorization, "Bearer test-only");
     assert.equal(options.redirect, "manual");
     if (!options.method) return Response.json({workflow_runs: []});
@@ -42,6 +43,7 @@ test("Cloudflare cron covers three Beijing slots with one check ten minutes late
 test("no public dispatch, no weekend snapshot, no parallel dispatch and no silent auth failures", async () => {
   let checks = 0;
   const {worker} = loadWorker(async (url, options) => {
+    if (url.startsWith("https://www.sse.com.cn/")) return new Response('var systemDate_global="2026-12-30";var whetherTradeDate_global=true;var lastTradeDate_global="2026-12-29";');
     assert.equal(options.method, undefined);
     checks++;
     return Response.json({workflow_runs:[{status:"queued"}]});
@@ -154,3 +156,21 @@ test("industry quota and transient rate limit are distinct",async()=>{
     assert.equal(await res.text(),expected)
   }
 })
+
+test("SSE weekday holiday prevents price dispatch and never receives GitHub credentials", async () => {
+  const {worker}=loadWorker(async (url,options)=>{
+    assert.ok(url.includes("sse.com.cn/"));
+    assert.equal(options.headers,undefined);
+    return new Response('var systemDate_global = "2027-01-01";var whetherTradeDate_global = false;var lastTradeDate_global = "2026-12-31";');
+  });
+  for(const hour of [3,7]) await worker.scheduled({scheduledTime:Date.UTC(2027,0,1,hour,hour===3?30:0)},{STOCK_ACTIONS_TOKEN:"private"});
+});
+
+test("stale SSE response uses SZSE and finds the previous trading day across New Year",async()=>{
+  const {exchangeCalendar}=loadWorker(async url=>{
+    if(url.includes("sse.com.cn/"))return new Response('var systemDate_global="2026-12-31";var whetherTradeDate_global=true;var lastTradeDate_global="2026-12-30";');
+    const month=new URL(url).searchParams.get("month");
+    return Response.json({data:Array.from({length:31},(_,i)=>({jyrq:month+"-"+String(i+1).padStart(2,"0"),jybz:month==="2027-01"&&i<3?"0":"1"}))});
+  });
+  assert.deepEqual(await exchangeCalendar("2027-01-04"),{day:"2027-01-04",previous:"2026-12-31",trading:true,source:"SZSE"});
+});
