@@ -15,8 +15,8 @@ android {
         applicationId = "io.github.wanliyunyan.stock"
         minSdk = 34
         targetSdk = 36
-        versionCode = 4
-        versionName = "2.1"
+        versionCode = 5
+        versionName = "2.2"
     }
     buildFeatures { compose = true }
     buildTypes {

@@ -40,7 +40,8 @@ class MarketTest {
         }
         runBlocking {
             for (id in listOf("contract","932309")) {
-                val page = market.stocks(id)
+                val saved = market.stocks(id)
+                val page = if(id=="contract") market.refreshPrices(saved) else saved
                 val filters = defaults(page.rows,id)
                 val visible = page.rows.filter { r -> filters.indices.all { filters[it].accepts(r.metrics[it]) } }
                 println("$id ${page.info} ${page.rows.size} -> ${visible.size}")
@@ -87,5 +88,27 @@ class MarketTest {
             }
         }
         assertTrue(failures.joinToString(),failures.isEmpty())
+    }
+    @Test fun contractCache() = runBlocking {
+        val dir=java.nio.file.Files.createTempDirectory("contract").toFile()
+        val t=java.time.LocalDateTime.parse("2027-01-01T09:00")
+        assertEquals(60000L,nextMorningDelay(t.minusMinutes(1)))
+        assertEquals(86400000L,nextMorningDelay(t))
+        val raw=JSONObject(File("../snapshots/close/contract.json").readText())
+        val page=Page(raw.getJSONArray("rows").objects().map(::parseStock),"测试")
+        val first=ContractStore(dir).current(t){page}
+        var calls=0
+        val later=ContractStore(dir).current(t.plusHours(12)){calls++;page}
+        assertEquals(0,calls)
+        assertEquals(first.page.rows.map { it.code },later.page.rows.map { it.code })
+        assertEquals(first.page.rows.first().metrics,later.page.rows.first().metrics)
+        val stale=ContractStore(dir).current(t.plusDays(1)){error("网络失败")}
+        assertEquals(first.day,stale.day)
+        val updated=ContractStore(dir).current(t.plusDays(1)){calls++;page}
+        assertEquals(1,calls)
+        assertEquals("2027-01-02",updated.day)
+        dir.resolve("contract-v1.json").delete()
+        dir.delete()
+        Unit
     }
 }

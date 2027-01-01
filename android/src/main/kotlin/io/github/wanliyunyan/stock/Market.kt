@@ -75,7 +75,7 @@ const val rule = "合同负债环比增长20%;合同负债同比增长20%;不要
 private const val metrics = "最新价;市盈率(动);市净率;总市值;涨跌幅;最新报告期净资产收益率;最新报告期净利率;"
 data class ResultSet(val rows: List<JSONObject>,val time: String)
 
-class Market(val fingerprint: String, val asset: (String)->JSONObject) {
+class Market(val fingerprint: String, private val store: ContractStore? = null, val asset: (String)->JSONObject) {
     fun query(q: String): ResultSet {
         val b = JSONObject().put("keywordNew",q).put("pageSize",5000).put("pageNo",1)
             .put("fingerprint",fingerprint).put("timestamp",System.currentTimeMillis())
@@ -96,7 +96,42 @@ class Market(val fingerprint: String, val asset: (String)->JSONObject) {
         return List(list.length()) { list.getString(it) }
     }
 
-    suspend fun stocks(pool: String): Page {
+    suspend fun contract(): ContractSnapshot {
+        val time = now()
+        return store?.current(time) { fetchStocks("contract") }
+            ?: ContractSnapshot(time.toString(),fetchStocks("contract"))
+    }
+
+    suspend fun stocks(pool: String): Page =
+        if(pool=="contract") contract().display(now()) else fetchStocks(pool)
+
+    // Refresh prices by saved code, never rebuild the list from the growth rule here.
+    suspend fun refreshPrices(page: Page): Page {
+        val times = mutableListOf<String>()
+        val rows = mutableListOf<Stock>()
+        for(batch in page.rows.chunked(100)) {
+            currentCoroutineContext().ensureActive()
+            if(rows.isNotEmpty()) delay(350)
+            val result=query(batch.joinToString(","){it.code}+";最新价;市盈率(动);市净率;总市值;涨跌幅;")
+            val quotes=result.rows.map(::parseStock).associateBy { it.code }
+            check(result.time.isNotBlank() && quotes.size==batch.size)
+            for(old in batch) {
+                val q=quotes.getValue(old.code)
+                if(result.time<old.time || q.price==null || q.price<=0) {
+                    rows.add(old)
+                    times.add(old.time)
+                    continue
+                }
+                times.add(result.time)
+                val values=old.metrics.toMutableList()
+                for(i in listOf(2,3,8)) values[i]=q.metrics[i]
+                rows.add(old.copy(price=q.price,change=q.change,time=result.time,metrics=values))
+            }
+        }
+        return Page(rows,page.info.replace(Regex("东财行情 · [^\\n]+"),"东财行情 · "+times.minOrNull()))
+    }
+
+    private suspend fun fetchStocks(pool: String): Page {
         val contract = pool=="contract"
         val source = if(contract) null else asset(pool)
         val members = if(source==null) emptyList() else codes(pool,source)

@@ -22,34 +22,31 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.*
 import androidx.lifecycle.lifecycleScope
-import java.util.UUID
 
 class MainActivity : ComponentActivity() {
     private val lists by lazy { PoolSync(this) }
+    private var morning by mutableStateOf(cycle(now()))
     override fun onStart() {
         super.onStart()
+        morning=cycle(now())
         lifecycleScope.launch { lists.sync() }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        val prefs = getSharedPreferences("local", MODE_PRIVATE)
-        val id = prefs.getString("id",null) ?: UUID.randomUUID().toString().replace("-","").also {
-            prefs.edit().putString("id",it).apply()
-        }
         PoolSync.schedule(this)
-        val market = Market(id, lists::current)
+        val market = lists.market
         setContent {
             val colors = if (isSystemInDarkTheme()) darkColorScheme(primary=Color(0xFF98BBFF),
                 background=Color(0xFF0D1421),surface=Color(0xFF172235))
             else lightColorScheme(primary=Color(0xFF1858C7),background=Color(0xFFF2F5FA),surface=Color.White)
-            MaterialTheme(colorScheme=colors) { Home(market) }
+            MaterialTheme(colorScheme=colors) { Home(market,morning) }
         }
     }
 }
 
-@Composable fun Home(market: Market) {
+@Composable fun Home(market: Market,morning: String) {
     var tab by rememberSaveable { mutableIntStateOf(0) }
     var refresh by remember { mutableIntStateOf(0) }
     var pool by rememberSaveable { mutableStateOf("contract") }
@@ -68,11 +65,18 @@ class MainActivity : ComponentActivity() {
     var sort by remember { mutableIntStateOf(0) }
     var reported by remember(pool) { mutableStateOf(pool=="contract") }
     val list = rememberLazyListState()
-    LaunchedEffect(tab,pool,refresh) {
+    LaunchedEffect(tab,pool,refresh,morning) {
         loading=true
         error=""
         try {
-            if(tab==0) page=withContext(Dispatchers.IO) { market.stocks(pool) }
+            if(tab==0) {
+                val selectedPool=pool
+                val loaded=withContext(Dispatchers.IO) { market.stocks(selectedPool) }
+                page=loaded
+                if(selectedPool=="contract") {
+                    page=withContext(Dispatchers.IO) { market.refreshPrices(loaded) }
+                }
+            }
             else notices=withContext(Dispatchers.IO) { market.notices() }
         } catch(e: CancellationException) { throw e }
         catch(e: Exception) {

@@ -19,7 +19,8 @@ suspend fun Market.notices(): Notices {
     val start = end.minusDays(6)
     val lists = pools.keys.filter { it!="contract" }.associateWith { asset(it) }
     val members = lists.flatMap { (id,list) -> codes(id,list) }.toMutableSet()
-    members += query(rule).rows.filter(::passesContract).map { it.text("SECURITY_CODE") }
+    val contract = contract()
+    members += contract.page.rows.map { it.code }
     val rows = linkedMapOf<String,JSONObject>()
     var received = 0
     for (page in 1..200) {
@@ -70,5 +71,5 @@ suspend fun Market.notices(): Notices {
     }
     return Notices(rows.values.sortedByDescending { it.text("day") },end.toString(),
         "$start 至 $end · 巨潮资讯"+(if(ok)" / 东方财富" else " · 成交数据暂不可用")+
-            (if(lists.values.any { it.optBoolean("fallback") }) " · 部分名单沿用上次数据" else ""))
+            (if(contract.day!=cycle(now()) || lists.values.any { it.optBoolean("fallback") }) " · 部分名单沿用上次数据" else ""))
 }
