@@ -107,3 +107,35 @@ test("a matching static file bypasses stock, quote and benchmark requests", asyn
   assert.equal(await app.readMarketSnapshot(snapshot.query), null);
   assert.equal(requests.length, 1);
 });
+
+test("weekend first load and manual refresh use the last saved close even after a Friday holiday", async () => {
+  for (const time of ["2027-01-02T00:00", "2027-01-03T23:59"]) {
+    const requests = [];
+    const app = vm.createContext({
+      Date: class extends Date { static now() { return at(time); } },
+      AbortSignal, console, location: {protocol:"https:"}, apiBaseUrl:"custom", defaultApiBaseUrl:"default",
+      liveInFlight:false, livePending:false, liveRequestId:0, activeSource:{}, snapshotRetryAt:0
+    });
+    vm.runInContext(functions,app);
+    const saved = {...snapshot, session:"close", snapshotAt:"2026-12-31 15:05:00",
+      rows:[{...snapshot.rows[0],realtimeUpdatedAt:at("2026-12-31T15:00")/1000}]};
+    Object.assign(app,{
+      fetch:async url=>{requests.push(url);return {ok:true,json:async()=>saved};},
+      selectedIndex:()=>({...index,codes:["000401"]}), buildLiveQuery:()=>"000401;",
+      buildSupplementalMetricQueries:()=>[],markPreviousPriceData:v=>v,
+      applyData:v=>{app.activeSource=v;},showRefreshFailure:e=>{throw e;},
+      fetchLiveSource:()=>assert.fail("unexpected real-time query")
+    });
+    for (const prefer of [true,false]) {
+      app.preferDailyContract=prefer;
+      await app.refreshLiveData();
+      assert.equal(app.activeSource,saved);
+    }
+    assert.deepEqual(requests,Array(2).fill("snapshots/close/932309.json?date=2027-01-01"));
+    for (const response of [{ok:false},{ok:true,json:async()=>({...saved,indexCode:"wrong"})},
+      {ok:true,json:async()=>({...saved,snapshotAt:"2027-01-04 15:03:00"})}]) {
+      app.fetch=async()=>response;
+      await assert.rejects(app.refreshLiveData(),/周末未找到/);
+    }
+  }
+});
